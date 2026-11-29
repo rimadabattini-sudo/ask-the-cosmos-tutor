@@ -175,6 +175,7 @@ STOPWORDS = {
     "where", "who", "which", "can", "could", "would", "should", "of", "in", "on", "at", "to", "for",
     "and", "or", "it", "its", "i", "me", "my", "you", "your", "about", "tell", "explain", "please",
     "there", "that", "this", "with", "from", "be", "if", "so", "than", "then", "really", "much",
+    "s", "t", "re", "ve", "ll", "d", "m",  # leftover fragments from contractions like "what's", "don't"
 }
 
 # ---------- Look and feel ----------
@@ -301,8 +302,11 @@ CSS = """
   border: 1px solid rgba(77,225,255,.42);
   border-radius: 18px; padding: 16px 18px;
   box-shadow: 0 0 22px rgba(77,225,255,.16), inset 0 0 36px rgba(124,92,255,.14);
-  backdrop-filter: blur(6px);
   animation: popIn .45s ease-out;
+  /* No backdrop-filter here: it would make this element a "containing block" for
+     fixed-position children, which breaks Streamlit's image fullscreen overlay
+     (its close button ends up positioned relative to this small box instead of
+     the real viewport, off-screen and unclickable). */
 }
 /* Your questions: purple and pink */
 [data-testid="stChatMessage"]:has(.role-user) {
@@ -516,6 +520,42 @@ def get_apod():
         return None
 
 
+# ---------- Learn more ----------
+# A short, hand-picked list of reputable space/astronomy educators (verified against their
+# official channels), plus one link that searches YouTube for whatever was just asked.
+VIDEO_RESOURCES = [
+    {
+        "name": "Crash Course Astronomy",
+        "url": "https://www.youtube.com/crashcourse",
+        "blurb": "a free 46-episode course covering the whole subject, from the Moon to black holes",
+    },
+    {
+        "name": "PBS Space Time",
+        "url": "https://www.youtube.com/@pbsspacetime",
+        "blurb": "deeper dives into the physics behind space and astrophysics",
+    },
+    {
+        "name": "Kurzgesagt – In a Nutshell",
+        "url": "https://www.youtube.com/@kurzgesagt",
+        "blurb": "beautifully animated explainers on big science questions",
+    },
+    {
+        "name": "NASA",
+        "url": "https://www.youtube.com/@NASA",
+        "blurb": "official mission footage, discoveries, and live events",
+    },
+]
+
+
+def video_links(question):
+    """A short markdown list: a topic-specific YouTube search, then a few trusted channels."""
+    topic = keywords(question)
+    search_url = f"https://www.youtube.com/results?search_query={quote(f'{topic} explained')}"
+    lines = [f"- 🔎 [Search YouTube: {topic}]({search_url})"]
+    lines += [f"- [{r['name']}]({r['url']}) — {r['blurb']}" for r in VIDEO_RESOURCES]
+    return "\n".join(lines)
+
+
 # ---------- Chat logic ----------
 def build_messages(question, history, level, context):
     spec = LEVELS[level]
@@ -586,6 +626,7 @@ def answer(question, history, level):
         with_image = next((s for s in sources if s["image"]), None)
         if with_image:
             result["image"] = {"url": with_image["image"], "title": with_image["title"]}
+    text += f"\n\n**Want to learn more?**\n{video_links(question)}"
     result["content"] = text
     return result
 
