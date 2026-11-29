@@ -37,7 +37,7 @@ NASA_KEY = secret("NASA_API_KEY", "DEMO_KEY")  # DEMO_KEY works but is rate limi
 # numbers/maths, and length. The rules are repeated in every request so the
 # model cannot drift back to one middle-of-the-road style.
 LEVELS = {
-    "Curious kid (about 10)": {
+    "Beginner": {
         "icon": "🌱",
         "blurb": "Short sentences, no jargon, one playful comparison.",
         "words": "60 to 90 words",
@@ -53,7 +53,7 @@ LEVELS = {
             "End with one short, fun question that sparks wonder."
         ),
     },
-    "Curious teen": {
+    "Intermediate": {
         "icon": "🔭",
         "blurb": "A few key terms explained, one analogy, simple numbers.",
         "words": "110 to 150 words",
@@ -67,7 +67,7 @@ LEVELS = {
             "informal tone. No equations."
         ),
     },
-    "Adult beginner": {
+    "Advanced": {
         "icon": "🪐",
         "blurb": "Clear cause and effect, correct terms, real figures.",
         "words": "160 to 210 words",
@@ -81,7 +81,7 @@ LEVELS = {
             "do not know. Calm, respectful, conversational tone. No equations."
         ),
     },
-    "Space nerd": {
+    "Expert": {
         "icon": "🧠",
         "blurb": "Technical vocabulary, equations, ranges, open questions.",
         "words": "250 to 320 words",
