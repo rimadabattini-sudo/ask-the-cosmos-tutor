@@ -1,6 +1,7 @@
 """Ask the Cosmos - a space tutor that answers questions using an LLM
 grounded in NASA's public Image & Video Library and the Astronomy Picture of the Day."""
 
+import datetime as dt
 import html
 import json
 import os
@@ -106,6 +107,9 @@ BASE_PROMPT = (
     "If the reference does not cover the question, use well-established general knowledge and say "
     "so in one short phrase. "
     "Never invent missions, dates, numbers, or quotes; if you are not sure, say you are not sure. "
+    "You may also receive a block marked LIVE DATA, fetched moments ago from a NASA API; when present, "
+    "weave its exact figures into the answer naturally and prefer them over anything you would "
+    "otherwise estimate, since they are more current than your own knowledge. "
     "If the question contains a false premise (for example a mission or object that does not exist), "
     "politely point that out instead of playing along. "
     "If the question is not about space or astronomy, gently steer back to space. "
@@ -177,6 +181,48 @@ STOPWORDS = {
     "there", "that", "this", "with", "from", "be", "if", "so", "than", "then", "really", "much",
     "s", "t", "re", "ve", "ll", "d", "m",  # leftover fragments from contractions like "what's", "don't"
 }
+
+# ---------- Mission log ----------
+# A light, session-only progress tracker: which broad space topics a visitor has asked about.
+# Purely for engagement; it resets whenever the chats panel does (see "Saved chats" below).
+MISSION_TOPICS = {
+    "Solar System": (
+        "sun", "mercury", "venus", "earth", "moon", "mars", "jupiter", "saturn", "uranus",
+        "neptune", "asteroid", "comet", "pluto", "solar system", "eclipse", "aurora", "meteor",
+    ),
+    "Stars": ("star", "neutron star", "supernova", "white dwarf", "nebula", "star cluster", "pulsar"),
+    "Galaxies": ("galaxy", "galaxies", "milky way", "andromeda"),
+    "Black Holes & Gravity": ("black hole", "event horizon", "gravity", "dark matter", "gravitational"),
+    "Cosmology": ("big bang", "dark energy", "universe", "light-year", "expanding", "cosmolog"),
+    "Exploration & Tech": (
+        "telescope", "rocket", "spacesuit", "space station", "iss", "voyager", "hubble", "webb",
+        "astronaut", "spacecraft", "mission",
+    ),
+    "Exoplanets & Life": ("exoplanet", "alien", "life on", "europa", "habitable"),
+}
+MISSION_TIERS = ((0, "⚪", "Not started"), (1, "🔷", "Visited"),
+                 (3, "🔶", "Explored"), (6, "⭐", "Mastered"))
+
+
+def classify_topics(question):
+    """Which Mission Log topics a question touches on (zero or more)."""
+    q = question.lower()
+    return {topic for topic, kws in MISSION_TOPICS.items() if any(k in q for k in kws)}
+
+
+def tier_for(count):
+    icon, label = MISSION_TIERS[0][1], MISSION_TIERS[0][2]
+    for threshold, ic, lbl in MISSION_TIERS:
+        if count >= threshold:
+            icon, label = ic, lbl
+    return icon, label
+
+
+def log_topics(question):
+    st.session_state.setdefault("mission_log", {t: 0 for t in MISSION_TOPICS})
+    for topic in classify_topics(question):
+        st.session_state.mission_log[topic] = st.session_state.mission_log.get(topic, 0) + 1
+
 
 # ---------- Look and feel ----------
 RINGED_PLANET = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 400'>
@@ -520,6 +566,145 @@ def get_apod():
         return None
 
 
+# ---------- Live data tools ----------
+# Two more NASA/public APIs the assistant can reach for when a question needs current numbers
+# rather than general explanation. Detected with simple keyword matching -- consistent with how
+# the rest of the app grounds its answers -- rather than LLM tool-calling, so it behaves the same
+# regardless of which model is configured.
+ASTEROID_KEYWORDS = (
+    "asteroid", "near-earth object", "near earth object", "neo ", " neo", "close approach",
+    "flyby", "fly by", "pass by earth", "passing earth", "hit earth", "impact risk",
+)
+EXOPLANET_KEYWORDS = (
+    "exoplanet", "exo-planet", "planets around other stars", "planets orbiting other stars",
+    "alien planet", "worlds beyond our solar system", "kepler mission", "tess mission",
+    "how many planets have been found", "how many planets have been discovered",
+)
+
+
+def detect_live_intents(question: str) -> dict:
+    q = question.lower()
+    return {
+        "asteroids": any(k in q for k in ASTEROID_KEYWORDS),
+        "exoplanets": any(k in q for k in EXOPLANET_KEYWORDS),
+    }
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_near_earth_asteroids():
+    """NASA NeoWs: known close approaches over the next 7 days (the API's max window)."""
+    try:
+        today = dt.date.today()
+        end = today + dt.timedelta(days=7)
+        r = requests.get(
+            "https://api.nasa.gov/neo/rest/v1/feed",
+            params={"start_date": today.isoformat(), "end_date": end.isoformat(), "api_key": NASA_KEY},
+            timeout=10,
+        )
+        r.raise_for_status()
+        data = r.json()
+    except Exception:
+        return None
+
+    rows = []
+    for date, objs in (data.get("near_earth_objects") or {}).items():
+        for o in objs:
+            cad = (o.get("close_approach_data") or [{}])[0]
+            miss = cad.get("miss_distance") or {}
+            dia = (o.get("estimated_diameter") or {}).get("meters") or {}
+            try:
+                lunar = float(miss.get("lunar"))
+            except (TypeError, ValueError):
+                lunar = float("inf")
+            rows.append({
+                "name": (o.get("name") or "Unknown").strip("()"),
+                "date": cad.get("close_approach_date", date),
+                "lunar_distance": lunar,
+                "diameter_min": dia.get("estimated_diameter_min"),
+                "diameter_max": dia.get("estimated_diameter_max"),
+                "hazardous": bool(o.get("is_potentially_hazardous_asteroid")),
+                "url": o.get("nasa_jpl_url"),
+            })
+    if not rows:
+        return None
+    rows.sort(key=lambda r: r["lunar_distance"])
+    return {
+        "count": data.get("element_count", len(rows)),
+        "start": today.isoformat(),
+        "end": end.isoformat(),
+        "closest": rows[:5],
+    }
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def fetch_exoplanet_stats():
+    """NASA Exoplanet Archive (TAP): total confirmed planets, and how many this calendar year."""
+    try:
+        year = dt.date.today().year
+        base = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
+        total = requests.get(
+            base, params={"query": "select count(*) as cnt from pscomppars", "format": "json"}, timeout=10
+        )
+        total.raise_for_status()
+        this_year = requests.get(
+            base,
+            params={"query": f"select count(*) as cnt from pscomppars where disc_year={year}", "format": "json"},
+            timeout=10,
+        )
+        this_year.raise_for_status()
+        total_count = total.json()[0]["cnt"]
+        year_count = this_year.json()[0]["cnt"]
+    except Exception:
+        return None
+    return {"total": total_count, "this_year": year_count, "year": year}
+
+
+def live_data_context(asteroids, exoplanets):
+    """Plain-text block for the model: exact figures it should use, not invent."""
+    parts = []
+    if asteroids:
+        lines = [
+            f"Near-Earth asteroid close approaches, {asteroids['start']} to {asteroids['end']} "
+            f"({asteroids['count']} known):"
+        ]
+        for a in asteroids["closest"]:
+            tag = " (flagged potentially hazardous)" if a["hazardous"] else ""
+            lines.append(
+                f"- {a['name']}, closest on {a['date']}, {a['lunar_distance']:.1f} lunar distances away{tag}"
+            )
+        parts.append("\n".join(lines))
+    if exoplanets:
+        parts.append(
+            f"Confirmed exoplanets (NASA Exoplanet Archive): {exoplanets['total']:,} confirmed in total; "
+            f"{exoplanets['this_year']:,} of those were confirmed in {exoplanets['year']}."
+        )
+    if not parts:
+        return ""
+    return "\n\nLIVE DATA (fetched just now):\n" + "\n\n".join(parts)
+
+
+def live_data_display(asteroids, exoplanets):
+    """A short, user-facing summary of the same figures, shown under the answer."""
+    parts = []
+    if asteroids:
+        lines = [
+            f"**☄ Near-Earth asteroids ({asteroids['start']} to {asteroids['end']}):** "
+            f"{asteroids['count']} known close approaches. Closest:"
+        ]
+        for a in asteroids["closest"][:3]:
+            tag = " ⚠️" if a["hazardous"] else ""
+            lines.append(f"  - {a['name']}{tag} — {a['date']}, {a['lunar_distance']:.1f} lunar distances away")
+        parts.append("\n".join(lines))
+    if exoplanets:
+        parts.append(
+            f"**🪐 Confirmed exoplanets:** {exoplanets['total']:,} total, "
+            f"{exoplanets['this_year']:,} confirmed in {exoplanets['year']} so far."
+        )
+    if not parts:
+        return None
+    return "\n\n".join(parts) + "\n\n*Live NASA data, fetched just now.*"
+
+
 # ---------- Learn more ----------
 # A short, hand-picked list of reputable space/astronomy educators (verified against their
 # official channels), plus one link that searches YouTube for whatever was just asked.
@@ -557,11 +742,17 @@ def video_links(question):
 
 
 # ---------- Chat logic ----------
+def strip_appendix(text):
+    """Cut off the NASA-sources / learn-more footers, but keep any live-data block."""
+    cuts = [i for i in (text.find("\n\n**NASA sources:**"), text.find("\n\n**Want to learn more?**")) if i != -1]
+    return text[: min(cuts)] if cuts else text
+
+
 def build_messages(question, history, level, context):
     spec = LEVELS[level]
     messages = [{"role": "system", "content": BASE_PROMPT}]
-    for turn in history[-4:]:  # keep only recent turns, without their source lists
-        text = turn["content"].split("\n\n**NASA sources:**")[0][:700]
+    for turn in history[-4:]:  # keep only recent turns, without their source/learn-more footers
+        text = strip_appendix(turn["content"])[:700]
         if turn["role"] == "assistant" and turn.get("level") not in (None, level):
             # Stops the model copying the style of an answer written for another level
             text = "(Earlier answer, written for a different reading level. Do not copy its style.)\n" + text
@@ -586,15 +777,25 @@ def build_messages(question, history, level, context):
 
 
 def answer(question, history, level):
-    """Returns a dict with the reply text and, when available, a NASA image."""
+    """Returns a dict with the reply text and, when available, a NASA image. "ok": False marks
+    a reply that is an error message rather than a real answer (so e.g. quiz mode can skip it)."""
     if not API_KEY or not MODEL:
-        return {"content": "The tutor isn't configured yet: the LLM_API_KEY and LLM_MODEL secrets are required."}
+        return {
+            "content": "The tutor isn't configured yet: the LLM_API_KEY and LLM_MODEL secrets are required.",
+            "ok": False,
+        }
 
     client = OpenAI(base_url=BASE_URL, api_key=API_KEY)
     sources = search_nasa(question)
     context = "\n\n".join(
         f"[{i}] {s['title']}: {s['description']}" for i, s in enumerate(sources, 1)
     ) or "No NASA reference material was found for this question."
+
+    intents = detect_live_intents(question)
+    live_asteroids = fetch_near_earth_asteroids() if intents["asteroids"] else None
+    live_exoplanets = fetch_exoplanet_stats() if intents["exoplanets"] else None
+    context += live_data_context(live_asteroids, live_exoplanets)
+
     messages = build_messages(question, history, level, context)
 
     text = ""
@@ -612,14 +813,20 @@ def answer(question, history, level):
             if attempt == 0:
                 time.sleep(5)
                 continue
-            return {"content": "The free AI quota is busy right now. Please wait a minute and try again."}
+            return {"content": "The free AI quota is busy right now. Please wait a minute and try again.", "ok": False}
         except Exception as e:
-            return {"content": f"Sorry, I couldn't reach the AI model right now ({type(e).__name__}). Please try again."}
+            return {
+                "content": f"Sorry, I couldn't reach the AI model right now ({type(e).__name__}). Please try again.",
+                "ok": False,
+            }
 
     if not text:
-        return {"content": "The model returned an empty answer. Please try asking again."}
+        return {"content": "The model returned an empty answer. Please try asking again.", "ok": False}
 
     result = {}
+    live_block = live_data_display(live_asteroids, live_exoplanets)
+    if live_block:
+        text += f"\n\n---\n{live_block}"
     if sources:
         links = "\n".join(f"- [{i}] [{s['title']}]({s['url']})" for i, s in enumerate(sources, 1))
         text += f"\n\n**NASA sources:**\n{links}"
@@ -633,6 +840,7 @@ def answer(question, history, level):
 
 def render(msg):
     """Draw one chat message (used for history and for new replies)."""
+    msg.setdefault("id", new_msg_id())
     if msg["role"] == "user":
         # Escaped, so typed text can never inject HTML. The role-user class lets the CSS style the bubble.
         safe = html.escape(msg["content"]).replace("\n", "<br>")
@@ -647,6 +855,105 @@ def render(msg):
     st.markdown(msg["content"])
     if msg.get("image"):
         st.image(msg["image"]["url"], caption=msg["image"]["title"], width=320)
+    if msg.get("ok", True):
+        if "quiz" in msg:
+            render_quiz(msg["quiz"], msg["id"])
+        elif st.button("🧠 Quiz me on this", key=f"quizbtn_{msg['id']}"):
+            with st.spinner("Writing a quick quiz..."):
+                quiz = generate_quiz(msg["content"], msg.get("level"))
+            if quiz is not None:
+                msg["quiz"] = quiz
+                render_quiz(quiz, msg["id"])
+            else:
+                st.caption("Couldn't put together a quiz for this one — feel free to try again.")
+
+
+# ---------- Quiz ----------
+def new_msg_id():
+    return uuid.uuid4().hex[:8]
+
+
+QUIZ_PROMPT = (
+    "Write exactly 3 multiple-choice questions that test understanding of the text given. "
+    "Respond with ONLY valid JSON, no markdown fences and no commentary, in exactly this shape: "
+    '{"questions": [{"question": "...", "options": ["...", "...", "...", "..."], '
+    '"correct_index": 0, "explanation": "..."}, ...]} '
+    "Each question needs exactly 4 short options with exactly one correct answer. Base every "
+    "question only on the text given; do not introduce facts that are not in it."
+)
+
+
+def validate_quiz(raw):
+    """Validate/sanitize a quiz: 1 to 5 clean multiple-choice questions, or None if unusable."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    cleaned = []
+    for q in raw[:5]:
+        if not isinstance(q, dict):
+            continue
+        question, options, idx = q.get("question"), q.get("options"), q.get("correct_index")
+        explanation = q.get("explanation", "")
+        if (
+            not isinstance(question, str) or not question.strip()
+            or not isinstance(options, list) or not (2 <= len(options) <= 6)
+            or not all(isinstance(o, str) and o.strip() for o in options)
+            or not isinstance(idx, int) or not (0 <= idx < len(options))
+        ):
+            continue
+        cleaned.append({
+            "question": question.strip()[:500],
+            "options": [o.strip()[:200] for o in options],
+            "correct_index": idx,
+            "explanation": explanation.strip()[:1000] if isinstance(explanation, str) else "",
+        })
+    return cleaned or None
+
+
+def generate_quiz(answer_text, level):
+    """Ask the model for 3 MCQs on an already-given answer. Returns a clean quiz, or None."""
+    if not API_KEY or not MODEL:
+        return None
+    client = OpenAI(base_url=BASE_URL, api_key=API_KEY)
+    try:
+        resp = client.chat.completions.create(
+            model=MODEL,
+            messages=[
+                {"role": "system", "content": QUIZ_PROMPT},
+                {"role": "user", "content": f"Text to quiz on:\n{strip_appendix(answer_text)[:3000]}"},
+            ],
+            max_tokens=900,
+            temperature=0.5,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+    except Exception:
+        return None
+    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        return None
+    questions = parsed.get("questions") if isinstance(parsed, dict) else parsed
+    return validate_quiz(questions)
+
+
+def render_quiz(quiz, msg_id):
+    st.markdown("**🧠 Quick check**")
+    selections = [
+        st.radio(f"{i + 1}. {q['question']}", q["options"], index=None, key=f"quizradio_{msg_id}_{i}")
+        for i, q in enumerate(quiz)
+    ]
+    if st.button("Check answers", key=f"quizcheck_{msg_id}"):
+        score = 0
+        for i, q in enumerate(quiz):
+            correct_text = q["options"][q["correct_index"]]
+            if selections[i] == correct_text:
+                st.success(f"{i + 1}. Correct! {q['explanation']}")
+                score += 1
+            elif selections[i] is None:
+                st.warning(f"{i + 1}. Not answered. The answer is **{correct_text}**. {q['explanation']}")
+            else:
+                st.error(f"{i + 1}. Not quite. The answer is **{correct_text}**. {q['explanation']}")
+        st.caption(f"Score: {score}/{len(quiz)}")
 
 
 # ---------- Saved chats ----------
@@ -706,7 +1013,9 @@ def chat_to_json(chat):
         "app": "ask-the-cosmos",
         "version": 1,
         "title": chat["title"],
-        "messages": [{k: m[k] for k in ("role", "content", "level") if k in m} for m in chat["messages"]],
+        "messages": [
+            {k: m[k] for k in ("role", "content", "level", "quiz") if k in m} for m in chat["messages"]
+        ],
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
@@ -739,10 +1048,14 @@ def parse_chat_file(raw):
         role, content = m.get("role"), m.get("content")
         if role not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
             continue
-        msg = {"role": role, "content": content[:20000]}
+        msg = {"role": role, "content": content[:20000], "id": new_msg_id()}
         level = m.get("level")
         if role == "assistant" and isinstance(level, str) and level in LEVELS:
             msg["level"] = level
+        if role == "assistant":
+            quiz = validate_quiz(m.get("quiz"))
+            if quiz is not None:
+                msg["quiz"] = quiz
         messages.append(msg)
     if not messages:
         raise ValueError("That chat file has no messages in it.")
@@ -773,6 +1086,9 @@ def load_uploaded_chat():
     st.session_state.chats[chat["id"]] = chat
     st.session_state.current = chat["id"]
     trim_chats()
+    for m in chat["messages"]:
+        if m["role"] == "user":
+            log_topics(m["content"])
 
 
 # ---------- Interface ----------
@@ -797,6 +1113,9 @@ if apod:
 if "suggestions" not in st.session_state:
     # New session (including every page refresh) = new random questions
     st.session_state.suggestions = random.sample(QUESTION_POOL, SUGGESTION_COUNT)
+
+if "mission_log" not in st.session_state:
+    st.session_state.mission_log = {t: 0 for t in MISSION_TOPICS}
 
 if "chats" not in st.session_state:
     first = new_chat()
@@ -846,6 +1165,13 @@ with st.sidebar:
         if st.button(ex):
             clicked = ex
 
+    with st.expander("🗺️ Mission log"):
+        st.caption("Topics you've explored this visit.")
+        for topic in MISSION_TOPICS:
+            count = st.session_state.mission_log.get(topic, 0)
+            icon, label = tier_for(count)
+            st.progress(min(count / 6, 1.0), text=f"{icon} {topic} — {label}")
+
 chat = current_chat()
 
 for m in chat["messages"]:
@@ -859,15 +1185,15 @@ if prompt:
     first_message = not chat["messages"]
     if first_message:
         chat["title"] = short_title(prompt) or "New chat"
-    user_msg = {"role": "user", "content": prompt}
+    log_topics(prompt)
+    user_msg = {"role": "user", "content": prompt, "id": new_msg_id()}
     chat["messages"].append(user_msg)
     with st.chat_message("user", avatar=AVATARS["user"]):
         render(user_msg)
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         with st.spinner("📡 Contacting mission control..."):
             result = answer(prompt, history, level)
-        reply = {"role": "assistant", "level": level, **result}
+        reply = {"role": "assistant", "level": level, "id": new_msg_id(), **result}
         render(reply)
     chat["messages"].append(reply)
-    if first_message:
-        st.rerun()  # refresh the sidebar so the new chat's title shows up immediately
+    st.rerun()  # refresh the sidebar so the title, mission log, and chat list all stay in sync
