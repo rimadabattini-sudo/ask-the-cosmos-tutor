@@ -956,6 +956,312 @@ def render_quiz(quiz, msg_id):
         st.caption(f"Score: {score}/{len(quiz)}")
 
 
+# ---------- Mission Control story mode ----------
+MISSION_PHASES = ["Launch", "Cruise to Mars", "Mars Arrival (EDL)", "Surface Operations", "Return Home"]
+MISSION_STATS = {"fuel": "⛽ Fuel", "oxygen": "🫁 Oxygen", "hull": "🛡️ Hull", "morale": "🙂 Crew morale"}
+MISSION_MAX_TURNS = 12
+MISSION_BEGIN_ACTION = "BEGIN MISSION: describe the crew strapped in on the launch pad and offer the first decision."
+
+MISSION_PROMPT = (
+    "You are FLIGHT, the NASA Flight Director in an interactive Mars mission story game. The player is the "
+    "mission commander. Each turn: narrate what happens as a result of the player's last action (2-5 sentences, "
+    "vivid but scientifically realistic), update the ship status, then offer exactly 3 distinct, meaningful choices. "
+    "Ground events in real spaceflight science (launch windows, Hohmann transfer ~7 months, radiation, dust storms, "
+    "entry-descent-landing, life support, communication delay of 4-24 minutes). Include ONE short real science fact "
+    "related to the situation in 'science_note'. "
+    "If the player attempts something physically impossible, unsafe, or nonsensical, do NOT let it succeed: explain in "
+    "character why it can't work and let the consequences be realistic. If the player goes off-topic, stay in character "
+    "and steer back to the mission. Never invent real missions or claim fictional events happened in real life. "
+    "Status changes are small integers between -30 and +15 per stat per turn. Advance 'phase' only when the current "
+    "phase's challenge is resolved (usually 2 turns per phase), and only to the next phase in this order: "
+    + ", ".join(MISSION_PHASES)
+    + ". "
+    "Respond with ONLY valid JSON, no markdown fences, exactly in this shape: "
+    '{"narration": "...", "status_change": {"fuel": 0, "oxygen": 0, "hull": 0, "morale": 0}, '
+    '"phase": "<one of the phases>", "choices": ["...", "...", "..."], "science_note": "...", '
+    '"game_over": false, "outcome": null} '
+    'Set "game_over": true and "outcome": "success" only when the crew has safely completed Return Home, or '
+    '"outcome": "failure" if the mission is lost.'
+)
+
+
+def new_mission():
+    return {
+        "active": False,
+        "turn": 0,
+        "phase": MISSION_PHASES[0],
+        "status": {"fuel": 100, "oxygen": 100, "hull": 100, "morale": 80},
+        "log": [],
+        "choices": [],
+        "game_over": False,
+        "outcome": None,
+        "error": None,
+    }
+
+
+def validate_mission_turn(raw, current_phase):
+    """Validate and clamp a Mission Control LLM turn dict, or return None if unusable."""
+    if not isinstance(raw, dict):
+        return None
+    narration = raw.get("narration")
+    if not isinstance(narration, str) or not narration.strip():
+        return None
+    narration = narration.strip()[:1500]
+
+    raw_delta = raw.get("status_change")
+    if not isinstance(raw_delta, dict):
+        raw_delta = {}
+    status_change = {}
+    for stat in MISSION_STATS:
+        val = raw_delta.get(stat, 0)
+        if isinstance(val, bool):
+            delta = 0
+        else:
+            try:
+                delta = int(val)
+            except (TypeError, ValueError):
+                delta = 0
+        status_change[stat] = max(-30, min(15, delta))
+
+    cur_idx = MISSION_PHASES.index(current_phase) if current_phase in MISSION_PHASES else 0
+    cand_phase = raw.get("phase")
+    if isinstance(cand_phase, str) and cand_phase in MISSION_PHASES:
+        cand_idx = MISSION_PHASES.index(cand_phase)
+        phase = cand_phase if cur_idx <= cand_idx <= cur_idx + 1 else current_phase
+    else:
+        phase = current_phase
+
+    raw_choices = raw.get("choices")
+    if not isinstance(raw_choices, list):
+        return None
+    choices = [c.strip()[:160] for c in raw_choices if isinstance(c, str) and c.strip()][:3]
+    if len(choices) < 2:
+        return None
+
+    raw_note = raw.get("science_note")
+    science_note = raw_note.strip()[:400] if isinstance(raw_note, str) else ""
+
+    game_over = bool(raw.get("game_over"))
+    raw_outcome = raw.get("outcome")
+    outcome = raw_outcome if raw_outcome in ("success", "failure") else None
+
+    return {
+        "narration": narration,
+        "status_change": status_change,
+        "phase": phase,
+        "choices": choices,
+        "science_note": science_note,
+        "game_over": game_over,
+        "outcome": outcome,
+    }
+
+
+def mission_messages(mission, action, level):
+    messages = [{"role": "system", "content": MISSION_PROMPT}]
+    for entry in mission["log"][-6:]:
+        if entry["role"] == "user":
+            messages.append({"role": "user", "content": f"Commander: {entry['content']}"})
+        else:
+            messages.append({"role": "assistant", "content": entry["content"]})
+    s = mission["status"]
+    messages.append(
+        {
+            "role": "user",
+            "content": (
+                f"CURRENT PHASE: {mission['phase']}\n"
+                f"TURN: {mission['turn'] + 1} of {MISSION_MAX_TURNS}\n"
+                f"SHIP STATUS: fuel {s['fuel']}, oxygen {s['oxygen']}, hull {s['hull']}, morale {s['morale']}\n"
+                f"COMMANDER'S ACTION: {action}\n\n"
+                f"READER LEVEL for the narration: {level}. {LEVELS[level]['rules']} "
+                "(Apply the reader level only to the wording of narration, choices and science_note; "
+                "ignore any length rule and still return the JSON shape exactly.)"
+            ),
+        }
+    )
+    return messages
+
+
+def mission_turn(action, level):
+    """Run one Mission Control turn, mutating st.session_state.mission only on valid output."""
+    mission = st.session_state.mission
+    if not API_KEY or not MODEL:
+        mission["error"] = "The tutor isn't configured yet: the LLM_API_KEY and LLM_MODEL secrets are required."
+        return
+
+    client = OpenAI(base_url=BASE_URL, api_key=API_KEY)
+    messages = mission_messages(mission, action, level)
+
+    raw = ""
+    for attempt in range(2):
+        try:
+            resp = client.chat.completions.create(
+                model=MODEL,
+                messages=messages,
+                max_tokens=1200,
+                temperature=0.8,
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            break
+        except RateLimitError:
+            if attempt == 0:
+                time.sleep(5)
+                continue
+            mission["error"] = "The free AI quota is busy right now. Please wait a minute and try again."
+            return
+        except Exception as e:
+            mission["error"] = f"Lost contact with Mission Control ({type(e).__name__}). Please try again."
+            return
+
+    cleaned = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
+    data = None
+    try:
+        data = json.loads(cleaned)
+    except Exception:
+        match = re.search(r"\{.*\}", cleaned, re.S)
+        if match:
+            try:
+                data = json.loads(match.group(0))
+            except Exception:
+                data = None
+
+    parsed = validate_mission_turn(data, mission["phase"])
+    if parsed is None:
+        mission["error"] = "Static on the line — the Flight Director's reply was garbled. Try again."
+        return
+
+    if action != MISSION_BEGIN_ACTION:
+        mission["log"].append(
+            {
+                "role": "user",
+                "content": action,
+                "science_note": None,
+                "phase": mission["phase"],
+                "delta": None,
+            }
+        )
+
+    for stat, delta in parsed["status_change"].items():
+        mission["status"][stat] = max(0, min(100, mission["status"][stat] + delta))
+
+    mission["phase"] = parsed["phase"]
+    mission["choices"] = parsed["choices"]
+    mission["turn"] += 1
+    mission["log"].append(
+        {
+            "role": "assistant",
+            "content": parsed["narration"],
+            "science_note": parsed["science_note"] or None,
+            "phase": parsed["phase"],
+            "delta": parsed["status_change"],
+        }
+    )
+
+    if any(v <= 0 for v in mission["status"].values()):
+        game_over = True
+        outcome = "failure"
+    elif mission["turn"] >= MISSION_MAX_TURNS:
+        game_over = True
+        outcome = "success"
+    else:
+        game_over = parsed["game_over"]
+        outcome = parsed["outcome"]
+        if game_over and outcome is None:
+            outcome = "failure" if any(v < 20 for v in mission["status"].values()) else "success"
+        elif not game_over:
+            outcome = None
+
+    mission["game_over"] = game_over
+    mission["outcome"] = outcome
+    mission["active"] = True
+    mission["error"] = None
+
+    if game_over and outcome == "success":
+        st.session_state.setdefault("mission_log", {t: 0 for t in MISSION_TOPICS})
+        st.session_state.mission_log["Exploration & Tech"] = (
+            st.session_state.mission_log.get("Exploration & Tech", 0) + 1
+        )
+
+
+def render_mission(level):
+    """Render the Mission Control interactive Mars mission view."""
+    mission = st.session_state.mission
+    st.markdown(
+        '<div class="hero-title">🛰️ <span class="grad">Mission Control</span></div>'
+        '<p class="hero-sub">Command a crewed mission to Mars. Every choice has consequences.</p>',
+        unsafe_allow_html=True,
+    )
+
+    if not mission["active"] and not mission["log"]:
+        st.markdown(
+            "Take the helm as Mission Commander for a 5-phase crewed Mars expedition: "
+            "**Launch**, **Cruise to Mars**, **Mars Arrival (EDL)**, **Surface Operations**, and **Return Home**. "
+            "Watch your fuel, oxygen, hull, and crew morale—if any drops to 0%, the mission is lost."
+        )
+        if mission["error"]:
+            st.error(mission["error"])
+        if st.button("🚀 Begin mission", type="primary", key="mission_begin"):
+            with st.spinner("📡 Establishing link with Flight..."):
+                mission_turn(MISSION_BEGIN_ACTION, level)
+            st.rerun()
+        return
+
+    idx = MISSION_PHASES.index(mission["phase"]) if mission["phase"] in MISSION_PHASES else 0
+    st.progress(
+        (idx + 1) / len(MISSION_PHASES),
+        text=f"Phase {idx + 1}/{len(MISSION_PHASES)} — {mission['phase']} · Turn {mission['turn']}/{MISSION_MAX_TURNS}",
+    )
+
+    last_delta = next(
+        (e["delta"] for e in reversed(mission["log"]) if e["role"] == "assistant" and e.get("delta")),
+        {},
+    )
+    cols = st.columns(4)
+    for col, (stat_key, stat_label) in zip(cols, MISSION_STATS.items()):
+        d = last_delta.get(stat_key, 0)
+        col.metric(stat_label, f"{mission['status'][stat_key]}%", delta=d if d else None)
+
+    for entry in mission["log"]:
+        if entry["role"] == "user":
+            with st.chat_message("user", avatar=AVATARS["user"]):
+                safe = html.escape(entry["content"]).replace("\n", "<br>")
+                st.markdown(f'<div class="role-user">{safe}</div>', unsafe_allow_html=True)
+        else:
+            with st.chat_message("assistant", avatar="🎧"):
+                st.markdown(
+                    f'<span class="level-pill role-ai">{html.escape(entry["phase"])}</span>',
+                    unsafe_allow_html=True,
+                )
+                st.markdown(entry["content"])
+                if entry.get("science_note"):
+                    st.caption(f"🔬 {entry['science_note']}")
+
+    if mission["error"]:
+        st.error(mission["error"])
+
+    if mission["game_over"]:
+        summary = " · ".join(f"{lbl}: {mission['status'][k]}%" for k, lbl in MISSION_STATS.items())
+        if mission["outcome"] == "success":
+            st.success(f"🏆 Mission accomplished! The crew made it home safely. ({summary})")
+        else:
+            st.error(f"💥 Mission lost. Flight Control has terminated the mission. ({summary})")
+        if st.button("🔁 New mission", key="mission_restart"):
+            st.session_state.mission = new_mission()
+            st.rerun()
+        return
+
+    chosen = None
+    for i, choice in enumerate(mission["choices"]):
+        if st.button(f"{i + 1}. {choice}", key=f"mchoice_{mission['turn']}_{i}", use_container_width=True):
+            chosen = choice
+
+    typed = st.chat_input("Radio your command to the Flight Director... 🛰️", key="mission_input")
+    action = chosen or (typed.strip()[:300] if typed and typed.strip() else None)
+    if action:
+        with st.spinner("📡 Transmitting..."):
+            mission_turn(action, level)
+        st.rerun()
+
+
 # ---------- Saved chats ----------
 # Chats are kept in the visitor's own browser session and are never sent to a server for storage.
 # To keep one for good, the visitor downloads it and can load it back later.
@@ -1094,6 +1400,94 @@ def load_uploaded_chat():
 # ---------- Interface ----------
 inject_css()
 
+if "suggestions" not in st.session_state:
+    # New session (including every page refresh) = new random questions
+    st.session_state.suggestions = random.sample(QUESTION_POOL, SUGGESTION_COUNT)
+
+if "mission_log" not in st.session_state:
+    st.session_state.mission_log = {t: 0 for t in MISSION_TOPICS}
+
+if "chats" not in st.session_state:
+    first = new_chat()
+    st.session_state.chats = {first["id"]: first}
+    st.session_state.current = first["id"]
+    st.session_state.upload_n = 0
+    st.session_state.upload_error = None
+
+if "mission" not in st.session_state:
+    st.session_state.mission = new_mission()
+
+with st.sidebar:
+    st.markdown("### 🧭 Mode")
+    mode = st.radio(
+        "Mode",
+        ["💬 Tutor", "🛰️ Mission Control"],
+        key="app_mode",
+        horizontal=True,
+        label_visibility="collapsed",
+    )
+
+    st.markdown("### 🎚️ Reading level")
+    level = st.selectbox("Explain it like I'm a...", list(LEVELS), index=1)
+    st.caption(f"{LEVELS[level]['icon']} {LEVELS[level]['blurb']}")
+
+    clicked = None
+    if mode == "💬 Tutor":
+        st.markdown("### 💬 Your chats")
+        st.button("➕ New chat", key="new_chat", on_click=start_new_chat)
+        for cid in reversed(list(st.session_state.chats)):  # newest first
+            saved = st.session_state.chats[cid]
+            marker = "●" if cid == st.session_state.current else "○"
+            st.button(f"{marker} {saved['title']}", key=f"open_{cid}", on_click=open_chat, args=(cid,))
+        with st.expander("💾 Save or load a chat"):
+            st.caption(
+                "Chats live only in this browser session and are not stored on any server. "
+                "Download one to keep it, then load it back whenever you like."
+            )
+            open_one = current_chat()
+            st.download_button(
+                "Download chat (.json)", data=chat_to_json(open_one), file_name="cosmos-chat.json",
+                mime="application/json", disabled=not open_one["messages"],
+            )
+            st.download_button(
+                "Readable copy (.md)", data=chat_to_markdown(open_one), file_name="cosmos-chat.md",
+                mime="text/markdown", disabled=not open_one["messages"],
+            )
+            st.file_uploader(
+                "Load a saved chat", type=["json"], key=f"chat_upload_{st.session_state.upload_n}",
+                on_change=load_uploaded_chat,
+            )
+            if st.session_state.get("upload_error"):
+                st.error(st.session_state.upload_error)
+            st.button("🗑️ Delete this chat", on_click=delete_current_chat, disabled=not open_one["messages"])
+
+        st.markdown("### 🎲 Try a question")
+        if st.button("🔀 Shuffle questions", type="primary"):
+            st.session_state.suggestions = new_suggestions(exclude=st.session_state.suggestions)
+        for ex in st.session_state.suggestions:
+            if st.button(ex):
+                clicked = ex
+
+        with st.expander("🗺️ Mission log"):
+            st.caption("Topics you've explored this visit.")
+            for topic in MISSION_TOPICS:
+                count = st.session_state.mission_log.get(topic, 0)
+                icon, label = tier_for(count)
+                st.progress(min(count / 6, 1.0), text=f"{icon} {topic} — {label}")
+    else:
+        st.markdown("### 🛰️ Mission")
+        st.caption(
+            "Keep **Fuel**, **Oxygen**, **Hull**, and **Crew morale** above 0% across all 5 mission phases "
+            f"(up to {MISSION_MAX_TURNS} turns)."
+        )
+        if st.button("🛑 Abort & restart", key="mission_abort"):
+            st.session_state.mission = new_mission()
+            st.rerun()
+
+if mode == "🛰️ Mission Control":
+    render_mission(level)
+    st.stop()
+
 st.markdown(
     '<div class="hero-title">🚀 <span class="grad">Ask the Cosmos</span></div>'
     '<p class="hero-sub">Ask anything about space, and choose how deep the explanation goes.</p>',
@@ -1109,68 +1503,6 @@ if apod:
         else:
             st.write(f"Today's picture is a video: {apod.get('url')}")
         st.write(apod.get("explanation", "")[:400] + "...")
-
-if "suggestions" not in st.session_state:
-    # New session (including every page refresh) = new random questions
-    st.session_state.suggestions = random.sample(QUESTION_POOL, SUGGESTION_COUNT)
-
-if "mission_log" not in st.session_state:
-    st.session_state.mission_log = {t: 0 for t in MISSION_TOPICS}
-
-if "chats" not in st.session_state:
-    first = new_chat()
-    st.session_state.chats = {first["id"]: first}
-    st.session_state.current = first["id"]
-    st.session_state.upload_n = 0
-    st.session_state.upload_error = None
-
-with st.sidebar:
-    st.markdown("### 🎚️ Reading level")
-    level = st.selectbox("Explain it like I'm a...", list(LEVELS), index=1)
-    st.caption(f"{LEVELS[level]['icon']} {LEVELS[level]['blurb']}")
-
-    st.markdown("### 💬 Your chats")
-    st.button("➕ New chat", key="new_chat", on_click=start_new_chat)
-    for cid in reversed(list(st.session_state.chats)):  # newest first
-        saved = st.session_state.chats[cid]
-        marker = "●" if cid == st.session_state.current else "○"
-        st.button(f"{marker} {saved['title']}", key=f"open_{cid}", on_click=open_chat, args=(cid,))
-    with st.expander("💾 Save or load a chat"):
-        st.caption(
-            "Chats live only in this browser session and are not stored on any server. "
-            "Download one to keep it, then load it back whenever you like."
-        )
-        open_one = current_chat()
-        st.download_button(
-            "Download chat (.json)", data=chat_to_json(open_one), file_name="cosmos-chat.json",
-            mime="application/json", disabled=not open_one["messages"],
-        )
-        st.download_button(
-            "Readable copy (.md)", data=chat_to_markdown(open_one), file_name="cosmos-chat.md",
-            mime="text/markdown", disabled=not open_one["messages"],
-        )
-        st.file_uploader(
-            "Load a saved chat", type=["json"], key=f"chat_upload_{st.session_state.upload_n}",
-            on_change=load_uploaded_chat,
-        )
-        if st.session_state.get("upload_error"):
-            st.error(st.session_state.upload_error)
-        st.button("🗑️ Delete this chat", on_click=delete_current_chat, disabled=not open_one["messages"])
-
-    st.markdown("### 🎲 Try a question")
-    if st.button("🔀 Shuffle questions", type="primary"):
-        st.session_state.suggestions = new_suggestions(exclude=st.session_state.suggestions)
-    clicked = None
-    for ex in st.session_state.suggestions:
-        if st.button(ex):
-            clicked = ex
-
-    with st.expander("🗺️ Mission log"):
-        st.caption("Topics you've explored this visit.")
-        for topic in MISSION_TOPICS:
-            count = st.session_state.mission_log.get(topic, 0)
-            icon, label = tier_for(count)
-            st.progress(min(count / 6, 1.0), text=f"{icon} {topic} — {label}")
 
 chat = current_chat()
 
