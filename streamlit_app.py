@@ -838,6 +838,100 @@ def answer(question, history, level):
     return result
 
 
+COMPARE_LEVELS = ("Beginner", "Expert")
+
+
+def explain_apod(apod, level):
+    """Explain NASA's Astronomy Picture of the Day at the chosen reading level."""
+    if not API_KEY or not MODEL:
+        return {
+            "content": "The tutor isn't configured yet: the LLM_API_KEY and LLM_MODEL secrets are required.",
+            "ok": False,
+        }
+    if not apod or not apod.get("explanation"):
+        return {
+            "content": "Today's NASA picture isn't available right now. Please try again later.",
+            "ok": False,
+        }
+
+    title = apod.get("title", "Astronomy Picture of the Day")
+    context = (
+        f"[1] NASA Astronomy Picture of the Day ({apod.get('date', 'today')}): "
+        f"{title}: {apod['explanation'][:2500]}"
+    )
+    question = (
+        f"Explain today's NASA Astronomy Picture of the Day, \"{title}\": "
+        "what are we looking at, and why is it interesting?"
+    )
+    messages = build_messages(question, [], level, context)
+    client = OpenAI(base_url=BASE_URL, api_key=API_KEY)
+
+    text = ""
+    for attempt in range(2):
+        try:
+            resp = client.chat.completions.create(
+                model=MODEL,
+                messages=messages,
+                max_tokens=1500,
+                temperature=LEVELS[level]["temperature"],
+            )
+            text = (resp.choices[0].message.content or "").strip()
+            break
+        except RateLimitError:
+            if attempt == 0:
+                time.sleep(5)
+                continue
+            return {"content": "The free AI quota is busy right now. Please wait a minute and try again.", "ok": False}
+        except Exception as e:
+            return {
+                "content": f"Sorry, I couldn't reach the AI model right now ({type(e).__name__}). Please try again.",
+                "ok": False,
+            }
+
+    if not text:
+        return {"content": "The model returned an empty answer. Please try asking again.", "ok": False}
+
+    date_str = apod.get("date")
+    apod_link = (
+        f"https://apod.nasa.gov/apod/ap{date_str[2:].replace('-', '')}.html"
+        if date_str
+        else "https://apod.nasa.gov/apod/astropix.html"
+    )
+    text += f"\n\n**NASA sources:**\n- [1] [{title} (APOD)]({apod_link})"
+    text += f"\n\n**Want to learn more?**\n{video_links(title)}"
+    result = {"content": text}
+    if apod.get("media_type") == "image" and apod.get("url"):
+        result["image"] = {"url": apod["url"], "title": title}
+    return result
+
+
+def compare_levels(msg):
+    """Return {level: body_text} for COMPARE_LEVELS, reusing msg's own answer when its level matches."""
+    out = {}
+    for lvl in COMPARE_LEVELS:
+        if msg.get("level") == lvl:
+            out[lvl] = strip_appendix(msg["content"]).split("\n\n---\n")[0]
+            continue
+        if msg.get("apod_explain"):
+            res = explain_apod(get_apod(), lvl)
+        else:
+            res = answer(msg["question"], [], lvl)
+        if not res.get("ok", True):
+            return None
+        out[lvl] = strip_appendix(res["content"]).split("\n\n---\n")[0]
+    return out
+
+
+def render_compare(cmp):
+    st.markdown("**🎚️ Same question, two readers**")
+    cols = st.columns(len(cmp))
+    for col, (lvl, body) in zip(cols, cmp.items()):
+        with col:
+            st.markdown(f'<span class="level-pill">{LEVELS[lvl]["icon"]} {lvl}</span>', unsafe_allow_html=True)
+            st.markdown(body)
+            st.caption(f"{len(body.split())} words")
+
+
 def render(msg):
     """Draw one chat message (used for history and for new replies)."""
     msg.setdefault("id", new_msg_id())
@@ -866,6 +960,20 @@ def render(msg):
                 render_quiz(quiz, msg["id"])
             else:
                 st.caption("Couldn't put together a quiz for this one — feel free to try again.")
+        can_compare = msg.get("question") or msg.get("apod_explain")
+        if can_compare:
+            if "compare" in msg:
+                render_compare(msg["compare"])
+            elif st.button("🎚️ Compare Beginner vs Expert", key=f"cmpbtn_{msg['id']}"):
+                with st.spinner("Writing the same answer for two very different readers..."):
+                    cmp = compare_levels(msg)
+                if cmp:
+                    msg["compare"] = cmp
+                    render_compare(cmp)
+                else:
+                    st.caption(
+                        "Couldn't build the comparison right now (the free AI quota may be busy) — try again in a minute."
+                    )
 
 
 # ---------- Quiz ----------
@@ -1494,6 +1602,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+explain_apod_clicked = False
 apod = get_apod()
 if apod:
     with st.expander("Today's NASA picture", expanded=False):
@@ -1503,6 +1612,12 @@ if apod:
         else:
             st.write(f"Today's picture is a video: {apod.get('url')}")
         st.write(apod.get("explanation", "")[:400] + "...")
+        if apod.get("explanation"):
+            explain_apod_clicked = st.button(
+                f"✨ Explain this picture at my level ({level})",
+                key="apod_explain",
+                type="primary",
+            )
 
 chat = current_chat()
 
@@ -1511,6 +1626,10 @@ for m in chat["messages"]:
         render(m)
 
 prompt = st.chat_input("Launch a question into the cosmos... 🚀") or clicked
+is_apod = False
+if not prompt and explain_apod_clicked and apod:
+    prompt = f"✨ Explain today's NASA picture: {apod.get('title', 'Astronomy Picture of the Day')}"
+    is_apod = True
 
 if prompt:
     history = list(chat["messages"])
@@ -1524,8 +1643,12 @@ if prompt:
         render(user_msg)
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         with st.spinner("📡 Contacting mission control..."):
-            result = answer(prompt, history, level)
+            result = explain_apod(apod, level) if is_apod else answer(prompt, history, level)
         reply = {"role": "assistant", "level": level, "id": new_msg_id(), **result}
+        if is_apod:
+            reply["apod_explain"] = True
+        else:
+            reply["question"] = prompt
         render(reply)
     chat["messages"].append(reply)
     st.rerun()  # refresh the sidebar so the title, mission log, and chat list all stay in sync
