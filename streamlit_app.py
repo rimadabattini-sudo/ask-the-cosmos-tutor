@@ -561,42 +561,78 @@ def _fetch_apod_api(api_key):
     """NASA APOD API. Raises on failure so failures are never cached."""
     r = requests.get(
         "https://api.nasa.gov/planetary/apod",
-        params={"api_key": api_key, "thumbs": "true"},
-        timeout=20,
+        params={"api_key": api_key},
+        timeout=8,
     )
     r.raise_for_status()
     data = r.json()
-    if not isinstance(data, dict) or not data.get("url"):
-        raise ValueError("APOD API returned no picture")
+    if not isinstance(data, dict) or not (data.get("url") or data.get("explanation")):
+        raise ValueError("APOD API returned no content")
     return data
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def _fetch_apod_page():
-    """Fallback: read today's picture straight from apod.nasa.gov (no API key needed)."""
-    r = requests.get(APOD_PAGE, timeout=20, headers={"User-Agent": "ask-the-cosmos/1.0"})
+    """Fallback: read today's picture or video straight from apod.nasa.gov (no API key needed)."""
+    r = requests.get(APOD_PAGE, timeout=15, headers={"User-Agent": "ask-the-cosmos/1.0"})
     r.raise_for_status()
     page = r.text
-    title_m = re.search(r"<center>\s*<b>\s*(.*?)\s*</b>", page, re.S | re.I)
-    img_m = re.search(r'<img[^>]+src="([^"]+)"', page, re.I)
-    vid_m = re.search(r'<iframe[^>]+src="([^"]+)"', page, re.I)
-    expl_m = re.search(r"Explanation:\s*</b>(.*?)(?:<p>\s*<center>|Tomorrow's picture)", page, re.S | re.I)
+
+    expl_m = re.search(
+        r"Explanation\s*:?\s*</b>\s*:?\s*(.*?)(?:<p>\s*<center>|<b>\s*Tomorrow|<hr|</body>)",
+        page,
+        re.S | re.I,
+    )
+    if not expl_m:
+        raise ValueError("Couldn't find Explanation on APOD page")
+
     clean = lambda s: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", s)).split())
-    if not expl_m or not (img_m or vid_m):
-        raise ValueError("Couldn't read the APOD page")
+    before_expl = page[: expl_m.start()]
+
+    raw_titles = [
+        clean(t) for t in re.findall(r"<center>\s*<b>\s*(.*?)\s*</b>", before_expl, re.S | re.I)
+    ]
+    titles = [t for t in raw_titles if t and "discover the cosmos" not in t.lower()]
+    title = titles[-1] if titles else "Astronomy Picture of the Day"
+
+    img_m = re.search(r'<img[^>]+src=["\']?([^"\'\s>]+)', before_expl, re.I)
+    vid_m = re.search(
+        r'<(?:source|video|iframe|embed)[^>]+src=["\']?([^"\'\s>]+)', before_expl, re.I
+    )
+
     data = {
-        "title": clean(title_m.group(1)) if title_m else "Astronomy Picture of the Day",
+        "title": title,
         "explanation": clean(expl_m.group(1)),
     }
     if img_m:
-        data["media_type"], data["url"] = "image", requests.compat.urljoin(APOD_PAGE, img_m.group(1))
+        data["media_type"] = "image"
+        data["url"] = requests.compat.urljoin(APOD_PAGE, img_m.group(1))
+    elif vid_m:
+        data["media_type"] = "video"
+        data["url"] = requests.compat.urljoin(APOD_PAGE, vid_m.group(1))
     else:
-        data["media_type"], data["url"] = "video", requests.compat.urljoin(APOD_PAGE, vid_m.group(1))
+        data["media_type"] = "other"
+        data["url"] = APOD_PAGE
     return data
 
 
+def _fetch_apod_library_fallback():
+    """Last-resort fallback using NASA's Image Library (separate infrastructure, no key needed)."""
+    items = search_nasa("James Webb Space Telescope nebula", n=5)
+    if not items:
+        return None
+    pick = items[dt.date.today().toordinal() % len(items)]
+    return {
+        "title": pick["title"],
+        "explanation": pick["description"],
+        "media_type": "image" if pick.get("image") else "other",
+        "url": pick.get("image") or pick["url"],
+        "page_url": pick["url"],
+    }
+
+
 def load_apod():
-    """Return (apod_dict_or_None, error_text). Tries your key, then DEMO_KEY, then the APOD web page."""
+    """Return (apod_dict_or_None, error_text). Tries API, then apod.nasa.gov, then NASA Image Library."""
     errors = []
     keys = [NASA_KEY] + (["DEMO_KEY"] if NASA_KEY != "DEMO_KEY" else [])
     for key in keys:
@@ -606,10 +642,16 @@ def load_apod():
             label = "your NASA key" if key != "DEMO_KEY" else "DEMO_KEY"
             status = getattr(getattr(e, "response", None), "status_code", None)
             errors.append(f"API with {label}: {status or type(e).__name__}")
+            # If NASA's APOD API server itself is down/timing out (5xx or timeout), don't waste time retrying DEMO_KEY
+            if status in (500, 502, 503, 504) or isinstance(e, requests.Timeout):
+                break
     try:
         return _fetch_apod_page(), None
     except Exception as e:
         errors.append(f"apod.nasa.gov page: {type(e).__name__}")
+    fallback = _fetch_apod_library_fallback()
+    if fallback:
+        return fallback, None
     return None, "; ".join(errors)
 
 
@@ -944,11 +986,12 @@ def explain_apod(apod, level):
         return {"content": "The model returned an empty answer. Please try asking again.", "ok": False}
 
     date_str = apod.get("date")
-    apod_link = (
-        f"https://apod.nasa.gov/apod/ap{date_str[2:].replace('-', '')}.html"
-        if date_str
-        else "https://apod.nasa.gov/apod/astropix.html"
-    )
+    if apod.get("page_url"):
+        apod_link = apod["page_url"]
+    elif date_str:
+        apod_link = f"https://apod.nasa.gov/apod/ap{date_str[2:].replace('-', '')}.html"
+    else:
+        apod_link = "https://apod.nasa.gov/apod/astropix.html"
     text += f"\n\n**NASA sources:**\n- [1] [{title} (APOD)]({apod_link})"
     text += f"\n\n**Want to learn more?**\n{video_links(title)}"
     result = {"content": text}
@@ -1651,7 +1694,7 @@ if mode == "🛰️ Mission Control":
 st.markdown(
     '<div class="hero-title">🚀 <span class="grad">Ask the Cosmos</span></div>'
     '<p class="hero-sub">Ask anything about space, and choose how deep the explanation goes. '
-    '<span style="opacity:.45;font-size:.75rem">v2.1</span></p>',
+    '<span style="opacity:.45;font-size:.75rem">v2.2</span></p>',
     unsafe_allow_html=True,
 )
 
@@ -1660,10 +1703,16 @@ apod, apod_error = load_apod()
 with st.expander("Today's NASA picture", expanded=apod is None):
     if apod:
         st.subheader(apod.get("title", ""))
-        if apod.get("media_type") == "image":
-            st.image(apod["url"])
-        else:
-            st.write(f"Today's picture is a video: {apod.get('url')}")
+        media_url = apod.get("url", "")
+        if apod.get("media_type") == "image" and media_url:
+            st.image(media_url)
+        elif apod.get("media_type") == "video" and media_url:
+            if media_url.lower().endswith((".mp4", ".webm", ".mov")) or "youtube.com" in media_url or "youtu.be" in media_url:
+                st.video(media_url)
+            else:
+                st.markdown(f"🎬 [Watch today's NASA video]({media_url})")
+        elif media_url:
+            st.markdown(f"🔗 [Open today's NASA feature]({media_url})")
         st.write(apod.get("explanation", "")[:400] + "...")
         if apod.get("explanation"):
             explain_apod_clicked = st.button(
