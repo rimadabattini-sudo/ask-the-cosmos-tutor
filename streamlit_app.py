@@ -31,7 +31,7 @@ def secret(name, default=None):
 API_KEY = secret("LLM_API_KEY")
 BASE_URL = secret("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
 MODEL = secret("LLM_MODEL")
-NASA_KEY = secret("NASA_API_KEY", "DEMO_KEY")  # DEMO_KEY works but is rate limited
+NASA_KEY = str(secret("NASA_API_KEY", "DEMO_KEY") or "DEMO_KEY").strip().strip('"').strip("'")  # DEMO_KEY works but is rate limited
 
 # ---------- Reading levels ----------
 # Each level turns four "dials" a little further: vocabulary, sentence style,
@@ -553,17 +553,69 @@ def search_nasa(question: str, n: int = 3):
     return results
 
 
+APOD_PAGE = "https://apod.nasa.gov/apod/astropix.html"
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_apod():
-    """Fetch NASA's Astronomy Picture of the Day."""
+def _fetch_apod_api(api_key):
+    """NASA APOD API. Raises on failure so failures are never cached."""
+    r = requests.get(
+        "https://api.nasa.gov/planetary/apod",
+        params={"api_key": api_key, "thumbs": "true"},
+        timeout=20,
+    )
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, dict) or not data.get("url"):
+        raise ValueError("APOD API returned no picture")
+    return data
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _fetch_apod_page():
+    """Fallback: read today's picture straight from apod.nasa.gov (no API key needed)."""
+    r = requests.get(APOD_PAGE, timeout=20, headers={"User-Agent": "ask-the-cosmos/1.0"})
+    r.raise_for_status()
+    page = r.text
+    title_m = re.search(r"<center>\s*<b>\s*(.*?)\s*</b>", page, re.S | re.I)
+    img_m = re.search(r'<img[^>]+src="([^"]+)"', page, re.I)
+    vid_m = re.search(r'<iframe[^>]+src="([^"]+)"', page, re.I)
+    expl_m = re.search(r"Explanation:\s*</b>(.*?)(?:<p>\s*<center>|Tomorrow's picture)", page, re.S | re.I)
+    clean = lambda s: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", s)).split())
+    if not expl_m or not (img_m or vid_m):
+        raise ValueError("Couldn't read the APOD page")
+    data = {
+        "title": clean(title_m.group(1)) if title_m else "Astronomy Picture of the Day",
+        "explanation": clean(expl_m.group(1)),
+    }
+    if img_m:
+        data["media_type"], data["url"] = "image", requests.compat.urljoin(APOD_PAGE, img_m.group(1))
+    else:
+        data["media_type"], data["url"] = "video", requests.compat.urljoin(APOD_PAGE, vid_m.group(1))
+    return data
+
+
+def load_apod():
+    """Return (apod_dict_or_None, error_text). Tries your key, then DEMO_KEY, then the APOD web page."""
+    errors = []
+    keys = [NASA_KEY] + (["DEMO_KEY"] if NASA_KEY != "DEMO_KEY" else [])
+    for key in keys:
+        try:
+            return _fetch_apod_api(key), None
+        except Exception as e:
+            label = "your NASA key" if key != "DEMO_KEY" else "DEMO_KEY"
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            errors.append(f"API with {label}: {status or type(e).__name__}")
     try:
-        r = requests.get(
-            "https://api.nasa.gov/planetary/apod", params={"api_key": NASA_KEY}, timeout=10
-        )
-        r.raise_for_status()
-        return r.json()
-    except Exception:
-        return None
+        return _fetch_apod_page(), None
+    except Exception as e:
+        errors.append(f"apod.nasa.gov page: {type(e).__name__}")
+    return None, "; ".join(errors)
+
+
+def get_apod():
+    """Today's NASA picture, or None. Failures are never cached."""
+    return load_apod()[0]
 
 
 # ---------- Live data tools ----------
@@ -1598,14 +1650,15 @@ if mode == "🛰️ Mission Control":
 
 st.markdown(
     '<div class="hero-title">🚀 <span class="grad">Ask the Cosmos</span></div>'
-    '<p class="hero-sub">Ask anything about space, and choose how deep the explanation goes.</p>',
+    '<p class="hero-sub">Ask anything about space, and choose how deep the explanation goes. '
+    '<span style="opacity:.45;font-size:.75rem">v2.1</span></p>',
     unsafe_allow_html=True,
 )
 
 explain_apod_clicked = False
-apod = get_apod()
-if apod:
-    with st.expander("Today's NASA picture", expanded=False):
+apod, apod_error = load_apod()
+with st.expander("Today's NASA picture", expanded=apod is None):
+    if apod:
         st.subheader(apod.get("title", ""))
         if apod.get("media_type") == "image":
             st.image(apod["url"])
@@ -1618,6 +1671,13 @@ if apod:
                 key="apod_explain",
                 type="primary",
             )
+    else:
+        st.caption(
+            "Couldn't load Today's NASA Picture right now. "
+            f"Details: {apod_error or 'unknown error'}. Click retry in a moment."
+        )
+        if st.button("🔄 Retry loading picture", key="apod_retry"):
+            st.rerun()
 
 chat = current_chat()
 
