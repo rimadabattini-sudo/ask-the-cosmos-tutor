@@ -502,6 +502,23 @@ h1, h2, h3, h4, button p, .hero-title { font-family: 'Space Grotesk', 'Segoe UI'
 .dossier-tip { padding: 9px 12px; border-radius: 10px; font-size: .86rem; color: #dbe6ff;
   background: rgba(124,92,255,.16); border: 1px solid rgba(124,92,255,.35); }
 
+/* Daily streak badge & daily login question card */
+.streak-box {
+  padding: 10px 12px; margin: .35rem 0 .55rem 0; border-radius: 14px;
+  background: linear-gradient(135deg, rgba(52,28,74,.78), rgba(18,18,52,.88));
+  border: 1px solid rgba(255,184,77,.45);
+}
+.streak-num { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.05rem; color: #ffe29a; }
+.streak-sub { font-size: .78rem; color: #cbd4ff; margin-top: 2px; }
+.daily-card {
+  padding: 14px 18px; margin-bottom: 10px; border-radius: 16px;
+  border: 1px solid rgba(255,190,92,.48);
+  background: radial-gradient(ellipse 70% 120% at 0% 0%, rgba(255,179,71,.18), rgba(0,0,0,0) 60%),
+    linear-gradient(135deg, rgba(24,22,68,.92), rgba(11,14,42,.95));
+}
+.daily-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.daily-title { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.08rem; color: #ffe6a8; }
+
 /* ---------- Entry box: glowing, colour-shifting nebula border ---------- */
 [data-testid="stChatInput"] {
   border: 2px solid transparent !important;
@@ -1339,6 +1356,382 @@ def render_quiz(quiz, msg_id):
         st.caption(f"Score: {score}/{len(quiz)}")
 
 
+# ---------- Daily login question & streak ----------
+DAILY_THEMES = (
+    "neutron stars and pulsars",
+    "Saturn's ring system",
+    "black hole event horizons",
+    "Mars's thin atmosphere and dust storms",
+    "the James Webb Space Telescope's infrared mirrors",
+    "Europa's subsurface ocean",
+    "solar storms and Earth's auroras",
+    "how astronomers detect exoplanets",
+    "supernovae and heavy elements",
+    "the Moon's synchronous rotation and tides",
+    "Voyager 1 in interstellar space",
+    "Venus's runaway greenhouse effect",
+    "dark matter in galaxy rotation",
+    "star formation in nebulae",
+)
+
+DAILY_QUESTION_PROMPT = (
+    "Write exactly 1 engaging multiple-choice space question on the given astronomy theme, "
+    "tailored STRICTLY to the requested READER LEVEL in vocabulary, tone, sentence complexity, "
+    "and option phrasing. Each question needs exactly 4 short options with 1 unambiguously correct "
+    "answer and a concise explanation pitched at that same reader level. "
+    "Respond with ONLY valid JSON, no markdown fences, in this exact shape: "
+    '{"question": "...", "options": ["...", "...", "...", "..."], "correct_index": 0, "explanation": "..."}'
+)
+
+DAILY_FALLBACK_BANK = {
+    "Beginner": [
+        {
+            "question": "Saturn's bright rings look solid from far away, like a hula hoop. What are they really made of?",
+            "options": [
+                "Billions of icy snowballs and rocky chunks",
+                "One giant flat ring of shiny metal",
+                "Glowing rainbow clouds of hot fire",
+                "Long ribbons of painted space dust",
+            ],
+            "correct_index": 0,
+            "explanation": "Saturn's rings are made of billions of pieces of ice and rock—from tiny grains like sugar up to chunks as big as houses—all racing around Saturn together!",
+        },
+        {
+            "question": "If you stood on Mars, why would the dusty ground under your boots look rusty red?",
+            "options": [
+                "Mars is covered in red flowers",
+                "Iron in the Martian dirt rusted, like an old bike left in the rain",
+                "The Sun paints Mars with red light",
+                "Hot lava covers the whole planet today",
+            ],
+            "correct_index": 1,
+            "explanation": "Martian rocks have lots of iron that reacted with oxygen long ago, turning into red rust dust that blows all across the planet!",
+        },
+        {
+            "question": "A neutron star is packed super tight—like squishing a whole mountain into a sugar cube! How heavy would one teaspoon of it be?",
+            "options": [
+                "Lighter than a fluffy marshmallow",
+                "About as heavy as a basketball",
+                "As heavy as Mount Everest!",
+                "The same weight as a glass of water",
+            ],
+            "correct_index": 2,
+            "explanation": "Gravity crushes a dead giant star so tightly that just one tiny spoonful of neutron star stuff weighs billions of tons—about like a whole mountain!",
+        },
+    ],
+    "Intermediate": [
+        {
+            "question": "Why does the James Webb Space Telescope observe the universe mainly in infrared light instead of visible light?",
+            "options": [
+                "Infrared light passes through cosmic dust clouds and reveals distant, redshifted galaxies",
+                "Visible light cannot travel through the vacuum of space",
+                "Infrared light moves twice as fast as visible light",
+                "Gold mirrors can only reflect radio waves and X-rays",
+            ],
+            "correct_index": 0,
+            "explanation": "As the universe expands, light from ancient galaxies stretches into longer infrared wavelengths (redshift), and infrared also peeks right through dusty star-forming nebulae.",
+        },
+        {
+            "question": "Venus is farther from the Sun than Mercury, yet Venus's surface is hotter (around 465 °C). What causes this?",
+            "options": [
+                "Venus spins much faster than Earth, creating friction",
+                "A thick carbon dioxide atmosphere traps heat in a runaway greenhouse effect",
+                "Venus has two moons pulling on its core",
+                "Solar flares only hit Venus and miss Mercury",
+            ],
+            "correct_index": 1,
+            "explanation": "Venus's crushing carbon dioxide atmosphere—about 90 times thicker than Earth's—acts like a heavy thermal blanket, trapping infrared heat so surface temperatures stay hot enough to melt lead.",
+        },
+        {
+            "question": "When astronomers use the transit method to find an exoplanet, what signal are they measuring?",
+            "options": [
+                "Radio messages beamed from the planet's surface",
+                "A tiny, repeating dip in a star's brightness when a planet crosses in front of it",
+                "Sparks when the planet bumps into asteroids",
+                "Changes in the color of Earth's sky at sunset",
+            ],
+            "correct_index": 1,
+            "explanation": "Like a moth flying past a porch lamp, an orbiting planet blocks a tiny fraction (often less than 1%) of its star's light each orbit, letting missions like Kepler and TESS detect it.",
+        },
+    ],
+    "Advanced": [
+        {
+            "question": "Jupiter's icy moon Europa orbits far outside the Sun's warm habitable zone. What primary mechanism keeps a global liquid water ocean beneath its frozen crust?",
+            "options": [
+                "Tidal flexing driven by orbital resonance with Io and Ganymede",
+                "Heat trapped by a dense methane greenhouse atmosphere",
+                "Continuous asteroid impacts melting the surface ice",
+                "Direct heating from Jupiter's visible light reflection",
+            ],
+            "correct_index": 0,
+            "explanation": "Europa's slightly eccentric orbit—maintained by a 1:2:4 Laplace resonance with Io and Ganymede—causes Jupiter's gravity to knead Europa's interior, generating frictional tidal heat that sustains a subsurface ocean.",
+        },
+        {
+            "question": "Why do astronomers infer that spiral galaxies are embedded within massive halos of unseen dark matter?",
+            "options": [
+                "Outer stars orbit nearly as fast as inner stars rather than slowing down with distance",
+                "Spiral arms completely block all background quasars",
+                "Galaxies emit more X-rays than visible starlight",
+                "Supermassive black holes make up 80% of every galaxy's mass",
+            ],
+            "correct_index": 0,
+            "explanation": "From visible stars and gas alone, orbital speeds at large radii should drop off roughly with distance, yet flat galactic rotation curves show far more gravitating mass extending well beyond the luminous disk.",
+        },
+        {
+            "question": "What triggers a core-collapse (Type II) supernova in a massive star (>8 solar masses) at the end of its nuclear fusion life?",
+            "options": [
+                "Fusing iron absorbs energy rather than releasing it, removing outward pressure support",
+                "Hydrogen fusion suddenly accelerates in the star's outer atmosphere",
+                "A passing rogue planet pierces the stellar photosphere",
+                "The star's magnetic field reverses polarity and ejects the core",
+            ],
+            "correct_index": 0,
+            "explanation": "Iron-peak nuclei have the highest nuclear binding energy per nucleon, so fusion in an iron core cannot generate thermal pressure; once the core exceeds the Chandrasekhar limit (~1.4 solar masses), gravity collapses it in milliseconds.",
+        },
+    ],
+    "Expert": [
+        {
+            "question": "For a non-rotating Schwarzschild black hole of mass $M$, how does the tidal acceleration across a small test body of length $L$ at the event horizon $r_s = 2GM/c^2$ scale with $M$?",
+            "options": [
+                "Inversely as $M^{-2}$, making horizon tidal forces weaker for supermassive black holes",
+                "Linearly with $M$, so supermassive black holes spaghettify objects far outside $r_s$",
+                "Independently of $M$, because surface gravity and horizon curvature are universal constants",
+                "As $M^{-1/2}$, governed solely by Hawking radiation back-reaction",
+            ],
+            "correct_index": 0,
+            "explanation": "Radial tidal acceleration scales as $\\Delta a \\sim (2GM / r^3) L$; substituting $r = r_s = 2GM/c^2$ yields $\\Delta a \\propto c^6 L / (G^2 M^2) \\propto M^{-2}$, so an observer can cross a $10^8\\,M_\\odot$ horizon with negligible tidal stress.",
+        },
+        {
+            "question": "In transit photometry, neglecting limb darkening, the fractional flux decrement $\\Delta F / F$ combined with radial-velocity semi-amplitude $K$ allows astronomers to constrain which bulk exoplanet property?",
+            "options": [
+                "Mean bulk density $\\bar{\\rho}_p$, via $R_p$ from $\\Delta F/F = (R_p/R_*)^2$ and $M_p$ from $K$",
+                "Atmospheric metallicity $[\\text{Fe/H}]$ without spectroscopy",
+                "Internal magnetic dipole moment from transit ingress duration alone",
+                "Exact core-to-mantle iron mass fraction without stellar mass priors",
+            ],
+            "correct_index": 0,
+            "explanation": "Transit depth yields the planet-to-star radius ratio $\\Delta F/F \\approx (R_p/R_*)^2$, while Doppler RV semi-amplitude $K$ (with inclination $i \\approx 90^\\circ$ known from transit geometry) breaks the $M_p \\sin i$ degeneracy to yield true mass $M_p$ and bulk density $\\bar{\\rho}_p = 3M_p/(4\\pi R_p^3)$.",
+        },
+        {
+            "question": "What physical mechanism sets the classical Eddington luminosity $L_{\\text{Edd}} = 4\\pi G M m_p c / \\sigma_T$ for spherical accretion onto a compact object of mass $M$?",
+            "options": [
+                "Outward Thomson radiation pressure on free electrons balancing inward gravitational attraction on protons",
+                "Pair-production opacity $\\gamma\\gamma \\to e^+e^-$ halting neutrino cooling inside the ISCO",
+                "Electron degeneracy pressure saturating at the Chandrasekhar mass limit",
+                "Synchrotron self-absorption cutting off relativistic jet collimation",
+            ],
+            "correct_index": 0,
+            "explanation": "In ionized hydrogen plasma, photons scatter off electrons via Thomson cross-section $\\sigma_T$ while electrostatic coupling drags protons of mass $m_p$; equating radiative force $L \\sigma_T / (4\\pi r^2 c)$ to gravity $GM m_p / r^2$ cancels $r^2$ and yields $L_{\\text{Edd}}$.",
+        },
+    ],
+}
+
+
+def init_daily_state():
+    """Initialize session daily-question & streak state, restoring valid streak from URL query params."""
+    if "daily" in st.session_state:
+        return
+    today = dt.date.today()
+    today_iso = today.isoformat()
+    yesterday_iso = (today - dt.timedelta(days=1)).isoformat()
+    streak, last_date = 0, None
+    try:
+        raw_streak = st.query_params.get("streak")
+        raw_date = st.query_params.get("last_daily")
+        parsed_count = max(0, min(3650, int(raw_streak))) if raw_streak is not None else 0
+        if raw_date == today_iso:
+            streak, last_date = max(1, parsed_count), today_iso
+        elif raw_date == yesterday_iso:
+            streak, last_date = parsed_count, yesterday_iso
+    except Exception:
+        streak, last_date = 0, None
+    st.session_state.daily = {
+        "streak": streak,
+        "last_date": last_date,
+        "open": False,
+        "questions": {},
+        "submissions": {},
+    }
+
+
+def daily_claimed_today() -> bool:
+    return st.session_state.daily.get("last_date") == dt.date.today().isoformat()
+
+
+def claim_daily_streak():
+    """Award today's daily login streak (+1 at most once per calendar day, right or wrong)."""
+    d = st.session_state.daily
+    today = dt.date.today()
+    today_iso = today.isoformat()
+    yesterday_iso = (today - dt.timedelta(days=1)).isoformat()
+    if d["last_date"] != today_iso:
+        d["streak"] = (d["streak"] + 1) if d["last_date"] == yesterday_iso else 1
+        d["last_date"] = today_iso
+        try:
+            st.query_params["streak"] = str(d["streak"])
+            st.query_params["last_daily"] = today_iso
+        except Exception:
+            pass
+
+
+def get_daily_question(level):
+    """Return today's multiple-choice space question tailored to `level` (cached per date+level)."""
+    today = dt.date.today()
+    cache_key = f"{today.isoformat()}:{level}"
+    cached = st.session_state.daily["questions"].get(cache_key)
+    if cached:
+        return cached
+
+    theme = DAILY_THEMES[today.toordinal() % len(DAILY_THEMES)]
+    question_obj = None
+    if API_KEY and MODEL:
+        client = OpenAI(base_url=BASE_URL, api_key=API_KEY)
+        try:
+            resp = client.chat.completions.create(
+                model=MODEL,
+                messages=[
+                    {"role": "system", "content": DAILY_QUESTION_PROMPT},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Astronomy theme for today ({today.isoformat()}): {theme}\n\n"
+                            f"READER LEVEL: {level}\n{LEVELS[level]['rules']}\n"
+                            "(Apply the reader level strictly to the question, options, and explanation, "
+                            "and return ONLY the JSON object.)"
+                        ),
+                    },
+                ],
+                max_tokens=700,
+                temperature=LEVELS[level]["temperature"],
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            cleaned = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
+            data = None
+            try:
+                data = json.loads(cleaned)
+            except Exception:
+                match = re.search(r"\{.*\}", cleaned, re.S)
+                if match:
+                    try:
+                        data = json.loads(match.group(0))
+                    except Exception:
+                        data = None
+            if isinstance(data, dict) and isinstance(data.get("questions"), list) and data["questions"]:
+                data = data["questions"][0]
+            validated = validate_quiz([data]) if isinstance(data, dict) else None
+            if validated:
+                question_obj = validated[0]
+        except Exception:
+            question_obj = None
+
+    if question_obj is None:
+        bank = DAILY_FALLBACK_BANK.get(level, DAILY_FALLBACK_BANK["Intermediate"])
+        question_obj = bank[today.toordinal() % len(bank)]
+
+    st.session_state.daily["questions"][cache_key] = question_obj
+    return question_obj
+
+
+def render_daily_challenge(level, show_closed_banner=True):
+    """Render the clickable Daily Login Question banner or active level-matched question card."""
+    d = st.session_state.daily
+    today_iso = dt.date.today().isoformat()
+    claimed = daily_claimed_today()
+    sub_key = f"{today_iso}:{level}"
+
+    if not d["open"]:
+        if not show_closed_banner:
+            return
+        if not claimed:
+            if st.button(
+                f"🔥 Daily Login Question ({LEVELS[level]['icon']} {level}) — Answer right or wrong to earn today's streak!",
+                key="daily_open_main",
+                use_container_width=True,
+            ):
+                d["open"] = True
+                st.rerun()
+        else:
+            s_cnt = d["streak"]
+            if st.button(
+                f"✅ Daily Login Question Complete · 🔥 {s_cnt}-day streak — View question",
+                key="daily_view_main",
+                use_container_width=True,
+            ):
+                d["open"] = True
+                st.rerun()
+        return
+
+    s_cnt = d["streak"]
+    st.markdown(
+        '<div class="daily-card">'
+        '<div class="daily-head">'
+        '<span class="daily-title">🔥 Daily Cosmic Login Question</span>'
+        f'<span class="level-pill">{LEVELS[level]["icon"]} {html.escape(level)} · 🔥 {s_cnt}-day streak</span>'
+        "</div>"
+        f'<div class="streak-sub" style="margin-top:6px;">Tailored to your <strong>{html.escape(level)}</strong> '
+        "reading level — right or wrong, submitting an answer locks in today's daily streak!</div>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    with st.spinner(f"✨ Preparing today's {level} cosmic question..."):
+        q = get_daily_question(level)
+
+    sub = d["submissions"].get(sub_key)
+    prev_idx = q["options"].index(sub["selected"]) if sub and sub["selected"] in q["options"] else None
+    choice = st.radio(
+        q["question"],
+        q["options"],
+        index=prev_idx,
+        key=f"daily_radio_{sub_key}",
+        disabled=sub is not None,
+    )
+
+    c1, c2 = st.columns([2, 1])
+    with c1:
+        submit_lbl = "✅ Submit Answer & Claim Streak" if not claimed else "✅ Check Answer"
+        submit_clicked = st.button(
+            submit_lbl,
+            key=f"daily_submit_{sub_key}",
+            type="primary",
+            disabled=sub is not None,
+            use_container_width=True,
+        )
+    with c2:
+        if st.button("✕ Hide", key="daily_close_main", use_container_width=True):
+            d["open"] = False
+            st.rerun()
+
+    if submit_clicked:
+        if choice is None:
+            st.warning("Pick any option first — even a wild guess earns your daily streak!")
+        else:
+            is_correct = choice == q["options"][q["correct_index"]]
+            d["submissions"][sub_key] = {"selected": choice, "correct": is_correct}
+            claim_daily_streak()
+            log_topics(q["question"])
+            st.rerun()
+
+    if sub is not None:
+        new_cnt = d["streak"]
+        st.markdown(
+            f"**🔥 Daily streak active: {new_cnt} day{'s' if new_cnt != 1 else ''}!** "
+            "*(Earned for answering today's login question.)*"
+        )
+        correct_text = q["options"][q["correct_index"]]
+        if sub["correct"]:
+            st.success(f"🎉 Spot on! {q['explanation']}")
+        else:
+            st.info(
+                f"💡 Good try — your daily streak still counts! The correct answer was **{correct_text}**. "
+                f"{q['explanation']}"
+            )
+        st.caption(
+            "Tip: Switch **Reading level** in the sidebar to see how today's daily question adapts across "
+            "Beginner, Intermediate, Advanced, and Expert."
+        )
+
+
 # ---------- Mission Control story mode ----------
 MISSION_PHASES = ["Launch", "Cruise to Mars", "Mars Arrival (EDL)", "Surface Operations", "Return Home"]
 MISSION_STATS = {"fuel": "⛽ Fuel", "oxygen": "🫁 Oxygen", "hull": "🛡️ Hull", "morale": "🙂 Crew morale"}
@@ -1606,18 +1999,23 @@ def render_ship_gauges(status, last_delta):
 def render_mission(level):
     """Render the Mission Control interactive Mars mission view."""
     mission = st.session_state.mission
+    s_days = st.session_state.daily["streak"]
+    claimed_now = daily_claimed_today()
+    streak_tag = f"🔥 STREAK · {s_days} DAY{'S' if s_days != 1 else ''}{' ✓' if claimed_now else ''}"
     st.markdown(
         '<div class="hero-card">'
         '<div class="telemetry-bar">'
         '<span class="tele-pill"><span class="tele-dot"></span>HOUSTON LINK · ACTIVE</span>'
         '<span class="tele-pill">MISSION · ARES-VII CREWED MARS</span>'
         f'<span class="tele-pill">COMMS LEVEL · {html.escape(level.upper())}</span>'
+        f'<span class="tele-pill">{html.escape(streak_tag)}</span>'
         "</div>"
         '<div class="hero-title">🛰️ <span class="grad">Mission Control</span></div>'
         '<p class="hero-sub">Command a crewed expedition to Mars. Every directive alters your ship and crew.</p>'
         "</div>",
         unsafe_allow_html=True,
     )
+    render_daily_challenge(level, show_closed_banner=False)
 
     if not mission["active"] and not mission["log"]:
         st.markdown(
@@ -1860,6 +2258,8 @@ if "chats" not in st.session_state:
 if "mission" not in st.session_state:
     st.session_state.mission = new_mission()
 
+init_daily_state()
+
 with st.sidebar:
     st.markdown("### 🧭 Mode")
     mode = st.radio(
@@ -1873,6 +2273,26 @@ with st.sidebar:
     st.markdown("### 🎚️ Reading level")
     level = st.selectbox("Explain it like I'm a...", list(LEVELS), index=1)
     st.caption(f"{LEVELS[level]['icon']} {LEVELS[level]['blurb']}")
+
+    d_state = st.session_state.daily
+    claimed_now = daily_claimed_today()
+    s_days = d_state["streak"]
+    status_txt = "✅ Claimed today!" if claimed_now else "🎯 Answer today's question for +1!"
+    st.markdown(
+        '<div class="streak-box">'
+        f'<div class="streak-num">🔥 {s_days}-Day Streak</div>'
+        f'<div class="streak-sub">{html.escape(status_txt)}</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    btn_lbl = "✕ Hide Daily Question" if d_state["open"] else f"🎯 Daily Question ({level})"
+    if st.button(
+        btn_lbl,
+        key="sidebar_daily_btn",
+        type="secondary" if (claimed_now or d_state["open"]) else "primary",
+    ):
+        d_state["open"] = not d_state["open"]
+        st.rerun()
 
     clicked = None
     if mode == "💬 Tutor":
@@ -1931,18 +2351,24 @@ if mode == "🛰️ Mission Control":
     render_mission(level)
     st.stop()
 
+s_days = st.session_state.daily["streak"]
+claimed_now = daily_claimed_today()
+streak_tag = f"🔥 STREAK · {s_days} DAY{'S' if s_days != 1 else ''}{' ✓' if claimed_now else ''}"
 st.markdown(
     '<div class="hero-card">'
     '<div class="telemetry-bar">'
     '<span class="tele-pill"><span class="tele-dot"></span>NASA ARCHIVE · ONLINE</span>'
     f'<span class="tele-pill">🎚️ LEVEL · {html.escape(level.upper())}</span>'
-    '<span class="tele-pill">OBSERVATORY v3.0</span>'
+    f'<span class="tele-pill">{html.escape(streak_tag)}</span>'
+    '<span class="tele-pill">OBSERVATORY v3.1</span>'
     "</div>"
     '<div class="hero-title">🚀 <span class="grad">Ask the Cosmos</span></div>'
     '<p class="hero-sub">Real NASA archives &amp; live space telemetry, rewritten on the fly for your exact reading level.</p>'
     "</div>",
     unsafe_allow_html=True,
 )
+
+render_daily_challenge(level, show_closed_banner=True)
 
 explain_apod_clicked = False
 apod, apod_error = load_apod()
