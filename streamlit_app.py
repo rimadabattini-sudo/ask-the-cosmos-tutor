@@ -166,6 +166,12 @@ QUESTION_POOL = [
 ]
 SUGGESTION_COUNT = 4
 AVATARS = {"user": "🧑‍🚀", "assistant": "🛰️"}
+FEATURED_LAUNCHES = [
+    ("🕳️ Deep Space Physics", "What would happen if you fell into a black hole?"),
+    ("☄️ Live NASA Asteroid Radar", "Are any near-Earth asteroids passing close by this week?"),
+    ("🪐 Live Exoplanet Count", "How many exoplanets have been discovered so far?"),
+    ("🧪 Guardrail Test (False Premise)", "Tell me about the Apollo 25 moon landing"),
+]
 
 
 def new_suggestions(exclude=()):
@@ -257,9 +263,9 @@ BLUE_PLANET = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'>
 
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap');
 
-/* Starry background: three star tiles of different sizes so the pattern never looks like a grid */
+/* Starry background + overhead aurora crown */
 .stApp {
   isolation: isolate;
   background-color: #04050d;
@@ -276,7 +282,8 @@ CSS = """
     radial-gradient(1.5px 1.5px at 301px 211px, #dfe6ff, rgba(0,0,0,0)),
     radial-gradient(1px 1px at 47px 151px, #ffe9c4, rgba(0,0,0,0)),
     radial-gradient(1px 1px at 233px 17px, #ffffff, rgba(0,0,0,0)),
-    radial-gradient(ellipse 70% 55% at 12% 0%, rgba(98,56,190,.45), rgba(0,0,0,0) 70%),
+    radial-gradient(ellipse 85% 38% at 50% -8%, rgba(124,92,255,.36), rgba(77,225,255,.14) 48%, rgba(0,0,0,0) 75%),
+    radial-gradient(ellipse 70% 55% at 12% 0%, rgba(98,56,190,.42), rgba(0,0,0,0) 70%),
     radial-gradient(ellipse 60% 50% at 100% 100%, rgba(18,90,160,.40), rgba(0,0,0,0) 70%);
   background-size:
     331px 283px, 331px 283px, 331px 283px,
@@ -284,7 +291,7 @@ CSS = """
     523px 461px, 523px 461px,
     439px 373px, 439px 373px,
     281px 317px, 281px 317px,
-    100% 100%, 100% 100%;
+    100% 100%, 100% 100%, 100% 100%;
   background-attachment: fixed;
 }
 
@@ -311,29 +318,72 @@ CSS = """
   from { transform: translateY(0) rotate(0deg); }
   to   { transform: translateY(-18px) rotate(3deg); }
 }
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: .45; transform: scale(.8); }
+}
+@keyframes critPulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(255,77,109,.45); }
+  50%      { box-shadow: 0 0 18px rgba(255,77,109,.85); }
+}
 @media (max-width: 700px) {
   .stApp::before { opacity: .3; width: 240px; height: 240px; }
   .stApp::after  { opacity: .4; width: 120px; height: 120px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .stApp::before, .stApp::after { animation: none; }
+  .stApp::before, .stApp::after, .tele-dot, .fill-crit { animation: none !important; }
 }
 
-/* Readable light text, even if a visitor's browser is in light mode */
+/* Readable light text + cohesive font hierarchy */
 .stApp, .stApp .stMarkdown, .stApp .stMarkdown p, .stApp .stMarkdown li,
 .stApp label, .stApp [data-testid="stCaptionContainer"] { color: #e8ecff; }
 .stApp a { color: #8ab4ff; }
-.stMarkdown, .stMarkdown p, h2, h3, button p { font-family: 'Space Grotesk', 'Segoe UI', sans-serif; }
+.stMarkdown p, .stMarkdown li { font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif; line-height: 1.6; }
+h1, h2, h3, h4, button p, .hero-title { font-family: 'Space Grotesk', 'Segoe UI', sans-serif; }
+.hud-mono, .telemetry-bar, .level-pill, .gauge-val, .cmp-meta { font-family: 'JetBrains Mono', monospace; }
 
-.block-container { padding-top: 2.2rem; max-width: 820px; }
+.block-container { padding-top: 2rem; max-width: 880px; }
 
-/* Title */
-.hero-title { font-family: 'Space Grotesk', 'Segoe UI', sans-serif; font-size: 2.8rem;
-  font-weight: 700; margin: 0; line-height: 1.15; }
+/* Observatory & Flight Deck Hero Banner */
+.hero-card {
+  position: relative; padding: 18px 22px 16px 22px; margin-bottom: 1rem;
+  border-radius: 20px; border: 1px solid rgba(124,92,255,.32);
+  background: radial-gradient(ellipse 80% 120% at 15% 0%, rgba(124,92,255,.18), rgba(0,0,0,0) 60%),
+    linear-gradient(135deg, rgba(14,19,56,.78), rgba(7,10,32,.84));
+  box-shadow: 0 10px 32px rgba(4,6,22,.55), inset 0 1px 0 rgba(255,255,255,.08);
+}
+.hero-card::after {
+  content: ""; position: absolute; left: 20px; right: 20px; bottom: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(77,225,255,.55), rgba(255,154,213,.45), transparent);
+}
+.telemetry-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.tele-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  font-size: .72rem; letter-spacing: .04em; color: #c7d4ff;
+  background: rgba(16,23,68,.85); border: 1px solid rgba(130,150,255,.28);
+}
+.tele-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: #38ef7d;
+  box-shadow: 0 0 8px #38ef7d; animation: pulseDot 2.2s ease-in-out infinite;
+}
+.hero-title { font-size: 2.65rem; font-weight: 700; margin: 0; line-height: 1.12; }
 .hero-title .grad { background: linear-gradient(90deg, #ffd9a0, #ff9ad5 45%, #8ab4ff);
   -webkit-background-clip: text; background-clip: text; color: transparent;
   -webkit-text-fill-color: transparent; }
-.hero-sub { color: #aeb6e8 !important; margin: .2rem 0 1.2rem 0; font-size: 1.05rem; }
+.hero-sub { color: #b5bff0 !important; margin: .35rem 0 0 0; font-size: 1.02rem; }
+
+/* Onboarding 3-card grid & Quick-launch deck */
+.onboard-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: .75rem 0 1rem 0; }
+.onboard-step {
+  padding: 14px 16px; border-radius: 16px;
+  background: linear-gradient(145deg, rgba(16,22,64,.78), rgba(8,12,38,.86));
+  border: 1px solid rgba(124,92,255,.28);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+}
+.onboard-title { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: .95rem;
+  color: #f0f4ff; margin-bottom: 4px; }
+.onboard-desc { font-size: .84rem; color: #aeb8e6; line-height: 1.45; }
+@media (max-width: 640px) { .onboard-grid { grid-template-columns: 1fr; } }
 
 /* ---------- Chat bubbles: nebula glass with glowing edges ---------- */
 [data-testid="stChatMessage"] {
@@ -381,6 +431,77 @@ CSS = """
   box-shadow: 0 0 14px rgba(77,225,255,.85);
 }
 
+/* Side-by-side level comparison cards inside chat */
+[data-testid="stChatMessage"] [data-testid="stColumn"],
+[data-testid="stChatMessage"] [data-testid="column"] {
+  background: rgba(8,12,38,.68); border: 1px solid rgba(140,160,255,.28);
+  border-radius: 14px; padding: 14px 16px;
+}
+.cmp-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid rgba(150,165,255,.2);
+}
+.cmp-beginner { border-bottom-color: rgba(56,239,125,.45); }
+.cmp-expert   { border-bottom-color: rgba(255,154,213,.45); }
+.cmp-title { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: .88rem; color: #f2f5ff; }
+.cmp-meta  { font-size: .72rem; color: #9db2ff; background: rgba(24,32,80,.85);
+  padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(130,150,255,.25); }
+
+/* Mission Control: Trajectory Stepper, Gauges, Dossier & Science Callout */
+.phase-track {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 10px 12px; margin-bottom: 10px; border-radius: 14px;
+  background: rgba(10,14,42,.82); border: 1px solid rgba(124,92,255,.3);
+}
+.phase-node {
+  flex: 1 1 110px; text-align: center; padding: 6px 8px; border-radius: 10px;
+  font-family: 'JetBrains Mono', monospace; font-size: .74rem; letter-spacing: .02em;
+  border: 1px solid rgba(130,150,255,.18); color: #8c98cf; background: rgba(16,20,52,.55);
+}
+.phase-node.is-done {
+  color: #7ef7b4; border-color: rgba(56,239,125,.4); background: rgba(18,52,48,.55);
+}
+.phase-node.is-active {
+  color: #ffffff; font-weight: 600; border-color: #4de1ff;
+  background: linear-gradient(135deg, rgba(124,92,255,.45), rgba(77,225,255,.32));
+  box-shadow: 0 0 14px rgba(77,225,255,.32);
+}
+.phase-turn {
+  font-family: 'JetBrains Mono', monospace; font-size: .74rem; color: #ffd9a0;
+  padding: 6px 10px; border-radius: 10px; background: rgba(34,26,64,.8);
+  border: 1px solid rgba(255,217,160,.35);
+}
+.gauge-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+@media (max-width: 640px) { .gauge-grid { grid-template-columns: repeat(2, 1fr); } }
+.gauge-card {
+  padding: 12px 14px; border-radius: 14px;
+  background: linear-gradient(145deg, rgba(14,20,58,.86), rgba(8,11,34,.92));
+  border: 1px solid rgba(130,150,255,.26);
+}
+.gauge-top { display: flex; justify-content: space-between; align-items: center; font-size: .82rem; color: #c4ceff; }
+.gauge-val { font-size: 1.45rem; font-weight: 600; color: #fff; margin: 4px 0 8px 0; }
+.delta-pos { font-family: 'JetBrains Mono', monospace; font-size: .74rem; color: #5ef5a3; }
+.delta-neg { font-family: 'JetBrains Mono', monospace; font-size: .74rem; color: #ff7b93; }
+.gauge-bar { height: 7px; border-radius: 999px; background: rgba(255,255,255,.09); overflow: hidden; }
+.gauge-fill { height: 100%; border-radius: 999px; transition: width .35s ease; }
+.fill-good { background: linear-gradient(90deg, #38ef7d, #4de1ff); }
+.fill-warn { background: linear-gradient(90deg, #ffb347, #ffd97d); }
+.fill-crit { background: linear-gradient(90deg, #ff4d6d, #ff758f); animation: critPulse 1.8s ease-in-out infinite; }
+.science-callout {
+  margin-top: 10px; padding: 10px 14px; border-radius: 10px; font-size: .88rem; line-height: 1.45;
+  color: #d6ebff; border-left: 3px solid #4de1ff; background: rgba(14,32,74,.65);
+}
+.dossier-card {
+  padding: 18px 20px; margin-bottom: 14px; border-radius: 18px;
+  background: linear-gradient(145deg, rgba(16,22,64,.84), rgba(9,13,40,.92));
+  border: 1px solid rgba(77,225,255,.32); box-shadow: 0 8px 28px rgba(4,6,22,.5);
+}
+.dossier-title { font-family: 'Space Grotesk', sans-serif; font-size: 1.15rem; font-weight: 700;
+  color: #ffffff; margin-bottom: 6px; }
+.dossier-text { font-size: .94rem; color: #cfd8ff; line-height: 1.55; margin-bottom: 12px; }
+.dossier-tip { padding: 9px 12px; border-radius: 10px; font-size: .86rem; color: #dbe6ff;
+  background: rgba(124,92,255,.16); border: 1px solid rgba(124,92,255,.35); }
+
 /* ---------- Entry box: glowing, colour-shifting nebula border ---------- */
 [data-testid="stChatInput"] {
   border: 2px solid transparent !important;
@@ -419,11 +540,60 @@ CSS = """
 
 a:hover { text-shadow: 0 0 8px rgba(77,225,255,.85); }
 
-/* Sidebar */
-[data-testid="stSidebar"] {
-  background: rgba(6,8,24,.80) !important; backdrop-filter: blur(8px);
-  border-right: 1px solid rgba(150,160,255,.12);
+/* Main-area & Primary buttons (prevents light-mode washout and elevates CTAs) */
+[data-testid="stMain"] .stButton button {
+  border-radius: 14px; color: #eef2ff !important; padding: .55rem 1rem;
+  border: 1px solid rgba(130,150,255,.38);
+  background: linear-gradient(135deg, rgba(22,28,78,.85), rgba(12,16,48,.92));
+  transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
+[data-testid="stMain"] .stButton button:hover {
+  transform: translateY(-1px); border-color: #4de1ff;
+  box-shadow: 0 4px 18px rgba(77,225,255,.28);
+}
+.stApp button[kind="primary"],
+.stApp [data-testid="stBaseButton-primary"] {
+  background: linear-gradient(135deg, #7c5cff, #e056fd 55%, #4de1ff) !important;
+  color: #ffffff !important; border: none !important; font-weight: 600 !important;
+  box-shadow: 0 0 20px rgba(224,86,253,.42) !important;
+}
+.stApp button[kind="primary"]:hover,
+.stApp [data-testid="stBaseButton-primary"]:hover {
+  filter: brightness(1.08); box-shadow: 0 0 26px rgba(77,225,255,.55) !important;
+}
+
+/* Quiz radio options stay readable & dark-themed */
+[data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] label {
+  background: rgba(14,19,52,.6); border: 1px solid rgba(130,150,255,.22);
+  border-radius: 10px; padding: 6px 12px; margin: 3px 0; transition: border-color .15s;
+}
+[data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] label:hover {
+  border-color: rgba(77,225,255,.55);
+}
+[data-testid="stMain"] [data-testid="stRadio"] p,
+[data-testid="stMain"] [data-testid="stRadio"] span { color: #e8ecff !important; }
+
+/* Sidebar + segmented pill mode switcher */
+[data-testid="stSidebar"] {
+  background: rgba(6,8,24,.84) !important; backdrop-filter: blur(10px);
+  border-right: 1px solid rgba(150,160,255,.16);
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] [role="radiogroup"] {
+  background: rgba(10,13,38,.88); border: 1px solid rgba(140,155,255,.28);
+  border-radius: 14px; padding: 4px; gap: 4px; width: 100%;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label[data-baseweb="radio"] {
+  flex: 1; justify-content: center; border-radius: 10px; padding: 6px 8px;
+  margin: 0 !important; cursor: pointer; transition: all .2s ease;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child {
+  display: none !important;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) {
+  background: linear-gradient(135deg, #7c5cff, #ff5fc8);
+  box-shadow: 0 0 14px rgba(255,95,200,.4); font-weight: 600;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] p { color: #eef2ff !important; font-size: .88rem; }
 [data-testid="stSidebar"] .stButton button {
   width: 100%; text-align: left; border-radius: 12px; color: #e8ecff;
   border: 1px solid rgba(150,160,255,.25); background: rgba(20,24,60,.6);
@@ -449,8 +619,7 @@ a:hover { text-shadow: 0 0 8px rgba(77,225,255,.85); }
 }
 [data-testid="stSidebar"] button[kind="primary"],
 [data-testid="stSidebar"] [data-testid="stBaseButton-primary"] {
-  background: linear-gradient(90deg, #7c5cff, #ff5fc8) !important; border: none !important;
-  text-align: center !important; font-weight: 600; box-shadow: 0 0 16px rgba(255,95,200,.45);
+  text-align: center !important;
 }
 
 /* Dropdown (reading level): stays dark even in a light-mode browser */
@@ -475,15 +644,15 @@ div:has(> [role="listbox"]), [data-baseweb="popover"] ul, [data-baseweb="menu"] 
   background: #1c2260 !important;
 }
 
-/* Expander headers stay readable in a light-mode browser too */
+/* Expander headers & polished glass cards */
 [data-testid="stExpander"] details summary, [data-testid="stExpander"] details summary * {
   color: #e8ecff !important; background: transparent !important;
 }
-
-/* Expander (picture of the day) */
 [data-testid="stExpander"] {
-  background: rgba(14,17,44,.55); border: 1px solid rgba(150,160,255,.16); border-radius: 14px;
+  background: linear-gradient(145deg, rgba(16,21,58,.68), rgba(10,13,38,.74));
+  border: 1px solid rgba(124,92,255,.32); border-radius: 16px;
 }
+[data-testid="stExpander"] img, [data-testid="stExpander"] video { border-radius: 12px; }
 
 /* Keep NASA images inside the bubble on small screens */
 [data-testid="stChatMessage"] [data-testid="stImage"],
@@ -492,7 +661,7 @@ div:has(> [role="listbox"]), [data-baseweb="popover"] ul, [data-baseweb="menu"] 
 [data-testid="stChatMessage"] [data-testid="stImage"] img { height: auto !important; border-radius: 12px; }
 
 /* Level badge on each answer */
-.level-pill { display: inline-block; padding: 2px 12px; border-radius: 999px; font-size: .8rem;
+.level-pill { display: inline-block; padding: 2px 12px; border-radius: 999px; font-size: .78rem;
   border: 1px solid rgba(160,170,255,.5);
   background: linear-gradient(90deg, rgba(124,92,255,.38), rgba(77,225,255,.26)); }
 </style>
@@ -1018,13 +1187,24 @@ def compare_levels(msg):
 
 
 def render_compare(cmp):
-    st.markdown("**🎚️ Same question, two readers**")
+    st.markdown("**🎚️ Same question, two very different readers**")
+    labels = {
+        "Beginner": ("🌱 Beginner · 4th-Grade Analogy", "cmp-beginner"),
+        "Expert": ("🧠 Expert · Graduate Astrophysics", "cmp-expert"),
+    }
     cols = st.columns(len(cmp))
     for col, (lvl, body) in zip(cols, cmp.items()):
         with col:
-            st.markdown(f'<span class="level-pill">{LEVELS[lvl]["icon"]} {lvl}</span>', unsafe_allow_html=True)
+            title_lbl, accent_cls = labels.get(lvl, (f"{LEVELS[lvl]['icon']} {lvl}", ""))
+            words = len(body.split())
+            st.markdown(
+                f'<div class="cmp-head {accent_cls}">'
+                f'<span class="cmp-title">{html.escape(title_lbl)}</span>'
+                f'<span class="cmp-meta">{words} words</span>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
             st.markdown(body)
-            st.caption(f"{len(body.split())} words")
 
 
 def render(msg):
@@ -1385,20 +1565,77 @@ def mission_turn(action, level):
         )
 
 
+def render_phase_stepper(phase, turn):
+    """Render a 5-stage horizontal Mission Control trajectory bar."""
+    idx = MISSION_PHASES.index(phase) if phase in MISSION_PHASES else 0
+    short_names = ["01 Launch", "02 Cruise", "03 Mars EDL", "04 Surface", "05 Return"]
+    nodes = []
+    for i, label in enumerate(short_names):
+        if i < idx:
+            nodes.append(f'<div class="phase-node is-done">✓ {html.escape(label)}</div>')
+        elif i == idx:
+            nodes.append(f'<div class="phase-node is-active">● {html.escape(label)}</div>')
+        else:
+            nodes.append(f'<div class="phase-node">{html.escape(label)}</div>')
+    nodes.append(f'<div class="phase-turn">TURN {turn}/{MISSION_MAX_TURNS}</div>')
+    st.markdown('<div class="phase-track">' + "".join(nodes) + "</div>", unsafe_allow_html=True)
+
+
+def render_ship_gauges(status, last_delta):
+    """Render color-coded Ares-VII telemetry gauges with turn deltas."""
+    cards = []
+    for stat_key, stat_label in MISSION_STATS.items():
+        val = max(0, min(100, int(status.get(stat_key, 0))))
+        d = last_delta.get(stat_key, 0) if last_delta else 0
+        delta_html = ""
+        if d > 0:
+            delta_html = f'<span class="delta-pos">+{d}%</span>'
+        elif d < 0:
+            delta_html = f'<span class="delta-neg">{d}%</span>'
+        fill_cls = "fill-good" if val > 60 else ("fill-warn" if val > 25 else "fill-crit")
+        cards.append(
+            '<div class="gauge-card">'
+            f'<div class="gauge-top"><span>{html.escape(stat_label)}</span>{delta_html}</div>'
+            f'<div class="gauge-val">{val}%</div>'
+            f'<div class="gauge-bar"><div class="gauge-fill {fill_cls}" style="width:{val}%"></div></div>'
+            "</div>"
+        )
+    st.markdown('<div class="gauge-grid">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+
+
 def render_mission(level):
     """Render the Mission Control interactive Mars mission view."""
     mission = st.session_state.mission
     st.markdown(
+        '<div class="hero-card">'
+        '<div class="telemetry-bar">'
+        '<span class="tele-pill"><span class="tele-dot"></span>HOUSTON LINK · ACTIVE</span>'
+        '<span class="tele-pill">MISSION · ARES-VII CREWED MARS</span>'
+        f'<span class="tele-pill">COMMS LEVEL · {html.escape(level.upper())}</span>'
+        "</div>"
         '<div class="hero-title">🛰️ <span class="grad">Mission Control</span></div>'
-        '<p class="hero-sub">Command a crewed mission to Mars. Every choice has consequences.</p>',
+        '<p class="hero-sub">Command a crewed expedition to Mars. Every directive alters your ship and crew.</p>'
+        "</div>",
         unsafe_allow_html=True,
     )
 
     if not mission["active"] and not mission["log"]:
         st.markdown(
-            "Take the helm as Mission Commander for a 5-phase crewed Mars expedition: "
-            "**Launch**, **Cruise to Mars**, **Mars Arrival (EDL)**, **Surface Operations**, and **Return Home**. "
-            "Watch your fuel, oxygen, hull, and crew morale—if any drops to 0%, the mission is lost."
+            '<div class="dossier-card">'
+            '<div class="dossier-title">📋 Ares-VII Pre-Launch Mission Dossier</div>'
+            '<div class="dossier-text">'
+            "You are Mission Commander guiding a crewed spacecraft across 5 mission phases: "
+            "<strong>01 Launch</strong> → <strong>02 Cruise</strong> → <strong>03 Mars EDL</strong> → "
+            "<strong>04 Surface Ops</strong> → <strong>05 Return Home</strong>. "
+            "Monitor four life-critical systems (⛽ Fuel 100%, 🫁 Oxygen 100%, 🛡️ Hull 100%, 🙂 Morale 80%). "
+            "If any system hits 0%, Houston terminates the mission."
+            "</div>"
+            '<div class="dossier-tip">'
+            "💡 <strong>Commander\'s freedom:</strong> Pick one of Flight\'s 3 tactical options each turn, "
+            "or type any custom order—even an impossible one—into the radio console below to see how Flight responds."
+            "</div>"
+            "</div>",
+            unsafe_allow_html=True,
         )
         if mission["error"]:
             st.error(mission["error"])
@@ -1408,20 +1645,13 @@ def render_mission(level):
             st.rerun()
         return
 
-    idx = MISSION_PHASES.index(mission["phase"]) if mission["phase"] in MISSION_PHASES else 0
-    st.progress(
-        (idx + 1) / len(MISSION_PHASES),
-        text=f"Phase {idx + 1}/{len(MISSION_PHASES)} — {mission['phase']} · Turn {mission['turn']}/{MISSION_MAX_TURNS}",
-    )
+    render_phase_stepper(mission["phase"], mission["turn"])
 
     last_delta = next(
         (e["delta"] for e in reversed(mission["log"]) if e["role"] == "assistant" and e.get("delta")),
         {},
     )
-    cols = st.columns(4)
-    for col, (stat_key, stat_label) in zip(cols, MISSION_STATS.items()):
-        d = last_delta.get(stat_key, 0)
-        col.metric(stat_label, f"{mission['status'][stat_key]}%", delta=d if d else None)
+    render_ship_gauges(mission["status"], last_delta)
 
     for entry in mission["log"]:
         if entry["role"] == "user":
@@ -1436,7 +1666,11 @@ def render_mission(level):
                 )
                 st.markdown(entry["content"])
                 if entry.get("science_note"):
-                    st.caption(f"🔬 {entry['science_note']}")
+                    st.markdown(
+                        f'<div class="science-callout">🔬 <strong>SPACEFLIGHT SCIENCE:</strong> '
+                        f'{html.escape(entry["science_note"])}</div>',
+                        unsafe_allow_html=True,
+                    )
 
     if mission["error"]:
         st.error(mission["error"])
@@ -1452,6 +1686,12 @@ def render_mission(level):
             st.rerun()
         return
 
+    st.markdown(
+        '<div class="hud-mono" style="margin:.6rem 0 .35rem 0;color:#9aa8ff;font-size:.82rem;">'
+        "⚡ SELECT TACTICAL DIRECTIVE — OR RADIO A CUSTOM COMMAND BELOW"
+        "</div>",
+        unsafe_allow_html=True,
+    )
     chosen = None
     for i, choice in enumerate(mission["choices"]):
         if st.button(f"{i + 1}. {choice}", key=f"mchoice_{mission['turn']}_{i}", use_container_width=True):
@@ -1692,16 +1932,23 @@ if mode == "🛰️ Mission Control":
     st.stop()
 
 st.markdown(
+    '<div class="hero-card">'
+    '<div class="telemetry-bar">'
+    '<span class="tele-pill"><span class="tele-dot"></span>NASA ARCHIVE · ONLINE</span>'
+    f'<span class="tele-pill">🎚️ LEVEL · {html.escape(level.upper())}</span>'
+    '<span class="tele-pill">OBSERVATORY v3.0</span>'
+    "</div>"
     '<div class="hero-title">🚀 <span class="grad">Ask the Cosmos</span></div>'
-    '<p class="hero-sub">Ask anything about space, and choose how deep the explanation goes. '
-    '<span style="opacity:.45;font-size:.75rem">v2.2</span></p>',
+    '<p class="hero-sub">Real NASA archives &amp; live space telemetry, rewritten on the fly for your exact reading level.</p>'
+    "</div>",
     unsafe_allow_html=True,
 )
 
 explain_apod_clicked = False
 apod, apod_error = load_apod()
-with st.expander("Today's NASA picture", expanded=apod is None):
+with st.expander("📸 Today's NASA Picture of the Day", expanded=apod is None):
     if apod:
+        st.markdown('<span class="level-pill">📡 Official NASA APOD Feed</span>', unsafe_allow_html=True)
         st.subheader(apod.get("title", ""))
         media_url = apod.get("url", "")
         if apod.get("media_type") == "image" and media_url:
@@ -1729,12 +1976,38 @@ with st.expander("Today's NASA picture", expanded=apod is None):
             st.rerun()
 
 chat = current_chat()
+welcome_clicked = None
+
+if not chat["messages"]:
+    st.markdown(
+        '<div class="onboard-grid">'
+        '<div class="onboard-step">'
+        '<div class="onboard-title">🎚️ 1. Adaptive Depth</div>'
+        '<div class="onboard-desc">Switch from a 10-year-old\'s playful analogy to graduate-level equations.</div>'
+        "</div>"
+        '<div class="onboard-step">'
+        '<div class="onboard-title">📡 2. Live NASA Grounding</div>'
+        '<div class="onboard-desc">Every answer pulls from NASA\'s Image Library, APOD, NeoWs asteroids, or Exoplanet Archive.</div>'
+        "</div>"
+        '<div class="onboard-step">'
+        '<div class="onboard-title">🧪 3. Compare &amp; Verify</div>'
+        '<div class="onboard-desc">Compare Beginner vs Expert side by side, take a 3-question quiz, or test false premises.</div>'
+        "</div>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown("#### ✨ Quick-launch an inquiry")
+    cols = st.columns(2)
+    for i, (tag, q) in enumerate(FEATURED_LAUNCHES):
+        with cols[i % 2]:
+            if st.button(f"{tag}\n\n{q}", key=f"welcome_q_{i}", use_container_width=True):
+                welcome_clicked = q
 
 for m in chat["messages"]:
     with st.chat_message(m["role"], avatar=AVATARS[m["role"]]):
         render(m)
 
-prompt = st.chat_input("Launch a question into the cosmos... 🚀") or clicked
+prompt = st.chat_input("Launch a question into the cosmos... 🚀") or clicked or welcome_clicked
 is_apod = False
 if not prompt and explain_apod_clicked and apod:
     prompt = f"✨ Explain today's NASA picture: {apod.get('title', 'Astronomy Picture of the Day')}"
