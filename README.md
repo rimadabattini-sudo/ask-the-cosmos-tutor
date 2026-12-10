@@ -2,9 +2,10 @@
 A space tutor chatbot. For each question it searches NASA's public Image & Video Library,
 gives the results to an LLM as reference material, and answers at the reader's chosen level
 with links back to the NASA sources.
-
 Settings (Streamlit secrets): `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `NASA_API_KEY`.
-
+## ✨ Explain today's NASA picture & 🎚️ Compare levels
+- **✨ Explain this picture at my level** (inside *Today's NASA picture*): sends today's NASA Astronomy Picture of the Day (APOD) to the tutor at your selected reading level and adds it to the chat, so you can quiz yourself on it or save the conversation.
+- **🎚️ Compare Beginner vs Expert** (on any answer): generates and displays the same question answered for both a 10-year-old (`Beginner`) and a graduate-level reader (`Expert`) side by side, with word counts, making it easy to see how reading levels change the AI's output. This makes up to 2 extra LLM calls, so on a busy free-tier quota it may hit a rate limit and show a friendly retry message.
 ## 🛰️ Mission Control mode
 Switch to **Mission Control** in the sidebar to play an interactive Mars mission text adventure where the AI acts as NASA's Flight Director (`FLIGHT`). Each turn, you respond via one of three choices or a free-form command across five phases (`Launch`, `Cruise to Mars`, `Mars Arrival (EDL)`, `Surface Operations`, `Return Home`) while tracking four ship meters (`Fuel`, `Oxygen`, `Hull`, `Crew morale`).
 Documented edge cases:
