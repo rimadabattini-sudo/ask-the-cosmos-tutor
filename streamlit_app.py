@@ -331,7 +331,58 @@ CSS = """
   .stApp::after  { opacity: .4; width: 120px; height: 120px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .stApp::before, .stApp::after, .tele-dot, .fill-crit { animation: none !important; }
+  .stApp::before, .stApp::after, .tele-dot, .fill-crit,
+  .cosmos-sky::before, .shooting-star { animation: none !important; }
+  .shooting-star { display: none !important; }
+}
+
+/* Custom dark-space scrollbar */
+* { scrollbar-width: thin; scrollbar-color: rgba(124,92,255,.55) #060818; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: #060818; }
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(124,92,255,.68), rgba(77,225,255,.52));
+  border-radius: 999px; border: 2px solid #060818;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #9b7bff, #4de1ff);
+}
+
+/* Ambient twinkling stars & occasional shooting stars */
+.cosmos-sky { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.cosmos-sky::before {
+  content: ""; position: absolute; inset: 0;
+  background-image:
+    radial-gradient(2px 2px at 14% 18%, #ffffff, rgba(0,0,0,0)),
+    radial-gradient(2px 2px at 28% 62%, #bfe6ff, rgba(0,0,0,0)),
+    radial-gradient(2.2px 2.2px at 76% 22%, #ffe6b8, rgba(0,0,0,0)),
+    radial-gradient(1.8px 1.8px at 84% 54%, #ffffff, rgba(0,0,0,0)),
+    radial-gradient(2px 2px at 42% 12%, #d8e2ff, rgba(0,0,0,0)),
+    radial-gradient(1.8px 1.8px at 19% 82%, #ffe6b8, rgba(0,0,0,0)),
+    radial-gradient(2px 2px at 63% 78%, #bfe6ff, rgba(0,0,0,0));
+  animation: starTwinkle 4.8s ease-in-out infinite alternate;
+}
+@keyframes starTwinkle {
+  0%   { opacity: .22; }
+  50%  { opacity: .85; }
+  100% { opacity: .38; }
+}
+.shooting-star {
+  position: absolute; top: 11%; left: 68%; width: 130px; height: 2px; opacity: 0;
+  background: linear-gradient(90deg, rgba(255,255,255,.95), rgba(77,225,255,.45), rgba(0,0,0,0));
+  border-radius: 999px; filter: drop-shadow(0 0 6px rgba(140,230,255,.85));
+  transform: rotate(-28deg);
+  animation: cometStreak 11s ease-out infinite;
+}
+.shooting-star.s2 {
+  top: 26%; left: 36%; width: 105px;
+  animation-duration: 15s; animation-delay: 6.5s;
+}
+@keyframes cometStreak {
+  0%   { opacity: 0; transform: rotate(-28deg) translateX(0); }
+  2%   { opacity: .95; }
+  9%   { opacity: 0; transform: rotate(-28deg) translateX(-340px); }
+  100% { opacity: 0; transform: rotate(-28deg) translateX(-340px); }
 }
 
 /* Readable light text + cohesive font hierarchy */
@@ -431,9 +482,9 @@ h1, h2, h3, h4, button p, .hero-title { font-family: 'Space Grotesk', 'Segoe UI'
   box-shadow: 0 0 14px rgba(77,225,255,.85);
 }
 
-/* Side-by-side level comparison cards inside chat */
-[data-testid="stChatMessage"] [data-testid="stColumn"],
-[data-testid="stChatMessage"] [data-testid="column"] {
+/* Side-by-side level comparison cards inside chat (scoped via :has(.cmp-head) so button rows stay clean) */
+[data-testid="stChatMessage"] [data-testid="stColumn"]:has(.cmp-head),
+[data-testid="stChatMessage"] [data-testid="column"]:has(.cmp-head) {
   background: rgba(8,12,38,.68); border: 1px solid rgba(140,160,255,.28);
   border-radius: 14px; padding: 14px 16px;
 }
@@ -671,11 +722,25 @@ div:has(> [role="listbox"]), [data-baseweb="popover"] ul, [data-baseweb="menu"] 
 }
 [data-testid="stExpander"] img, [data-testid="stExpander"] video { border-radius: 12px; }
 
-/* Keep NASA images inside the bubble on small screens */
+/* Compact Sources & Videos drawer inside chat bubbles */
+[data-testid="stChatMessage"] [data-testid="stExpander"] {
+  margin: .55rem 0 .45rem 0; border-radius: 12px;
+  border: 1px solid rgba(130,155,255,.28);
+  background: rgba(7,11,36,.58);
+}
+
+/* Framed NASA images inside chat bubbles & responsive sizing on small screens */
 [data-testid="stChatMessage"] [data-testid="stImage"],
 [data-testid="stChatMessage"] [data-testid="stImageContainer"],
 [data-testid="stChatMessage"] [data-testid="stImage"] img { max-width: 100% !important; }
-[data-testid="stChatMessage"] [data-testid="stImage"] img { height: auto !important; border-radius: 12px; }
+[data-testid="stChatMessage"] [data-testid="stImage"] img {
+  height: auto !important; border-radius: 12px;
+  border: 1px solid rgba(77,225,255,.38);
+  box-shadow: 0 6px 22px rgba(4,8,28,.65), 0 0 16px rgba(77,225,255,.14);
+}
+[data-testid="stChatMessage"] [data-testid="stImageCaption"] {
+  color: #b8c7ff !important; font-size: .8rem; margin-top: 4px;
+}
 
 /* Level badge on each answer */
 .level-pill { display: inline-block; padding: 2px 12px; border-radius: 999px; font-size: .78rem;
@@ -691,7 +756,8 @@ def svg_uri(svg: str) -> str:
 
 def inject_css():
     css = CSS.replace("__RINGED__", svg_uri(RINGED_PLANET)).replace("__BLUE__", svg_uri(BLUE_PLANET))
-    st.markdown(css, unsafe_allow_html=True)
+    sky = '<div class="cosmos-sky" aria-hidden="true"><span class="shooting-star"></span><span class="shooting-star s2"></span></div>'
+    st.markdown(css + sky, unsafe_allow_html=True)
 
 
 # ---------- NASA data ----------
@@ -1224,6 +1290,13 @@ def render_compare(cmp):
             st.markdown(body)
 
 
+def split_answer_footer(text):
+    """Separate (main_body, sources_and_videos_markdown) so links live in a tidy drawer."""
+    body = strip_appendix(text)
+    appendix = text[len(body):].strip()
+    return body, appendix
+
+
 def render(msg):
     """Draw one chat message (used for history and for new replies)."""
     msg.setdefault("id", new_msg_id())
@@ -1238,34 +1311,55 @@ def render(msg):
             f'<span class="level-pill role-ai">{spec["icon"]} {msg["level"]}</span>',
             unsafe_allow_html=True,
         )
-    st.markdown(msg["content"])
+    body, appendix = split_answer_footer(msg["content"])
+    st.markdown(body)
     if msg.get("image"):
-        st.image(msg["image"]["url"], caption=msg["image"]["title"], width=320)
+        st.image(msg["image"]["url"], caption=msg["image"]["title"], width=380)
+    if appendix:
+        with st.expander("📚 NASA Sources & Further Learning", expanded=False):
+            st.markdown(appendix)
     if msg.get("ok", True):
-        if "quiz" in msg:
-            render_quiz(msg["quiz"], msg["id"])
-        elif st.button("🧠 Quiz me on this", key=f"quizbtn_{msg['id']}"):
+        need_quiz_btn = "quiz" not in msg
+        can_compare = bool(msg.get("question") or msg.get("apod_explain"))
+        need_cmp_btn = can_compare and ("compare" not in msg)
+        quiz_clicked = False
+        cmp_clicked = False
+        if need_quiz_btn and need_cmp_btn:
+            b1, b2 = st.columns(2)
+            with b1:
+                quiz_clicked = st.button("🧠 Quiz me on this", key=f"quizbtn_{msg['id']}", use_container_width=True)
+            with b2:
+                cmp_clicked = st.button(
+                    "🎚️ Compare Beginner vs Expert", key=f"cmpbtn_{msg['id']}", use_container_width=True
+                )
+        elif need_quiz_btn:
+            quiz_clicked = st.button("🧠 Quiz me on this", key=f"quizbtn_{msg['id']}")
+        elif need_cmp_btn:
+            cmp_clicked = st.button("🎚️ Compare Beginner vs Expert", key=f"cmpbtn_{msg['id']}")
+
+        if quiz_clicked:
             with st.spinner("Writing a quick quiz..."):
                 quiz = generate_quiz(msg["content"], msg.get("level"))
             if quiz is not None:
                 msg["quiz"] = quiz
-                render_quiz(quiz, msg["id"])
+                st.rerun()
             else:
                 st.caption("Couldn't put together a quiz for this one — feel free to try again.")
-        can_compare = msg.get("question") or msg.get("apod_explain")
-        if can_compare:
-            if "compare" in msg:
-                render_compare(msg["compare"])
-            elif st.button("🎚️ Compare Beginner vs Expert", key=f"cmpbtn_{msg['id']}"):
-                with st.spinner("Writing the same answer for two very different readers..."):
-                    cmp = compare_levels(msg)
-                if cmp:
-                    msg["compare"] = cmp
-                    render_compare(cmp)
-                else:
-                    st.caption(
-                        "Couldn't build the comparison right now (the free AI quota may be busy) — try again in a minute."
-                    )
+        if "quiz" in msg:
+            render_quiz(msg["quiz"], msg["id"])
+
+        if cmp_clicked:
+            with st.spinner("Writing the same answer for two very different readers..."):
+                cmp = compare_levels(msg)
+            if cmp:
+                msg["compare"] = cmp
+                st.rerun()
+            else:
+                st.caption(
+                    "Couldn't build the comparison right now (the free AI quota may be busy) — try again in a minute."
+                )
+        if "compare" in msg:
+            render_compare(msg["compare"])
 
 
 # ---------- Quiz ----------
@@ -2360,7 +2454,7 @@ st.markdown(
     '<span class="tele-pill"><span class="tele-dot"></span>NASA ARCHIVE · ONLINE</span>'
     f'<span class="tele-pill">🎚️ LEVEL · {html.escape(level.upper())}</span>'
     f'<span class="tele-pill">{html.escape(streak_tag)}</span>'
-    '<span class="tele-pill">OBSERVATORY v3.1</span>'
+    '<span class="tele-pill">OBSERVATORY v3.2</span>'
     "</div>"
     '<div class="hero-title">🚀 <span class="grad">Ask the Cosmos</span></div>'
     '<p class="hero-sub">Real NASA archives &amp; live space telemetry, rewritten on the fly for your exact reading level.</p>'
