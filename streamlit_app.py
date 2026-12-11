@@ -10,9 +10,14 @@ import re
 import time
 import uuid
 from urllib.parse import quote
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    ZoneInfo = None
 
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 from openai import OpenAI, RateLimitError
 
 st.set_page_config(page_title="Ask the Cosmos", page_icon="🚀")
@@ -569,6 +574,10 @@ h1, h2, h3, h4, button p, .hero-title { font-family: 'Space Grotesk', 'Segoe UI'
 }
 .daily-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .daily-title { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.08rem; color: #ffe6a8; }
+[data-testid="stSidebar"] iframe[height="0"],
+[data-testid="stSidebar"] div:has(> iframe[height="0"]) {
+  height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+}
 
 /* ---------- Entry box: glowing, colour-shifting nebula border ---------- */
 [data-testid="stChatInput"] {
@@ -1621,41 +1630,108 @@ DAILY_FALLBACK_BANK = {
 }
 
 
-def init_daily_state():
-    """Initialize session daily-question & streak state, restoring valid streak from URL query params."""
-    if "daily" in st.session_state:
-        return
-    today = dt.date.today()
+def user_today() -> dt.date:
+    """Today's calendar date in the visitor's browser timezone (falls back to server date)."""
+    try:
+        tz_name = getattr(st.context, "timezone", None)
+        if tz_name and ZoneInfo is not None:
+            return dt.datetime.now(ZoneInfo(tz_name)).date()
+    except Exception:
+        pass
+    try:
+        offset = getattr(st.context, "timezone_offset", None)
+        if offset is not None:
+            tz = dt.timezone(dt.timedelta(minutes=-int(offset)))
+            return dt.datetime.now(tz).date()
+    except Exception:
+        pass
+    try:
+        tz_date = st.query_params.get("tz_date")
+        if tz_date:
+            parsed = dt.date.fromisoformat(str(tz_date))
+            if abs((parsed - dt.date.today()).days) <= 1:
+                return parsed
+    except Exception:
+        pass
+    return dt.date.today()
+
+
+def _parse_streak_pair(raw_streak, raw_date, today):
+    """Validate (streak, last_date) against today/yesterday; return (0, None) if expired or invalid."""
+    if raw_streak is None or not raw_date:
+        return 0, None
+    try:
+        count = max(0, min(3650, int(raw_streak)))
+    except (TypeError, ValueError):
+        return 0, None
+    if count < 1:
+        return 0, None
     today_iso = today.isoformat()
     yesterday_iso = (today - dt.timedelta(days=1)).isoformat()
-    streak, last_date = 0, None
+    date_str = str(raw_date).strip()
+    if date_str == today_iso:
+        return count, today_iso
+    if date_str == yesterday_iso:
+        return count, yesterday_iso
+    return 0, None
+
+
+def init_daily_state():
+    """Initialize or reconcile daily streak state from cookies and URL query params."""
+    today = user_today()
+    today_iso = today.isoformat()
+    if "daily" not in st.session_state:
+        st.session_state.daily = {
+            "streak": 0,
+            "last_date": None,
+            "open": False,
+            "questions": {},
+            "submissions": {},
+        }
+
+    candidates = []
     try:
-        raw_streak = st.query_params.get("streak")
-        raw_date = st.query_params.get("last_daily")
-        parsed_count = max(0, min(3650, int(raw_streak))) if raw_streak is not None else 0
-        if raw_date == today_iso:
-            streak, last_date = max(1, parsed_count), today_iso
-        elif raw_date == yesterday_iso:
-            streak, last_date = parsed_count, yesterday_iso
+        candidates.append(_parse_streak_pair(st.query_params.get("streak"), st.query_params.get("last_daily"), today))
     except Exception:
-        streak, last_date = 0, None
-    st.session_state.daily = {
-        "streak": streak,
-        "last_date": last_date,
-        "open": False,
-        "questions": {},
-        "submissions": {},
-    }
+        pass
+    try:
+        cookie_val = (getattr(st.context, "cookies", None) or {}).get("cosmos_streak")
+        if cookie_val and "|" in str(cookie_val):
+            c_s, c_d = str(cookie_val).split("|", 1)
+            candidates.append(_parse_streak_pair(c_s, c_d, today))
+    except Exception:
+        pass
+
+    d = st.session_state.daily
+    cur_s, cur_d = _parse_streak_pair(d["streak"], d["last_date"], today)
+    d["streak"], d["last_date"] = cur_s, cur_d
+
+    for cand_s, cand_d in candidates:
+        if cand_s > d["streak"] or (
+            cand_s == d["streak"] and cand_s > 0 and cand_d == today_iso and d["last_date"] != today_iso
+        ):
+            d["streak"], d["last_date"] = cand_s, cand_d
+
+    if d["streak"] > 0 and d["last_date"]:
+        try:
+            if (
+                st.query_params.get("streak") != str(d["streak"])
+                or st.query_params.get("last_daily") != d["last_date"]
+            ):
+                st.query_params["streak"] = str(d["streak"])
+                st.query_params["last_daily"] = d["last_date"]
+        except Exception:
+            pass
 
 
 def daily_claimed_today() -> bool:
-    return st.session_state.daily.get("last_date") == dt.date.today().isoformat()
+    return st.session_state.daily.get("last_date") == user_today().isoformat()
 
 
 def claim_daily_streak():
     """Award today's daily login streak (+1 at most once per calendar day, right or wrong)."""
     d = st.session_state.daily
-    today = dt.date.today()
+    today = user_today()
     today_iso = today.isoformat()
     yesterday_iso = (today - dt.timedelta(days=1)).isoformat()
     if d["last_date"] != today_iso:
@@ -1668,9 +1744,69 @@ def claim_daily_streak():
             pass
 
 
+def sync_daily_storage():
+    """Mirror active streak to browser localStorage + cookies, and auto-restore on bare-URL visits."""
+    d = st.session_state.daily
+    payload = json.dumps({"streak": int(d["streak"]), "last_date": d["last_date"] or ""})
+    components.html(
+        f"""<script>
+(function() {{
+  try {{
+    const py = {payload};
+    const pad = n => String(n).padStart(2, "0");
+    const fmt = t => t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate());
+    const now = new Date();
+    const bToday = fmt(now);
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const bYesterday = fmt(yest);
+    const validDate = s => (s === bToday || s === bYesterday);
+
+    let saved = null;
+    const raw = window.localStorage.getItem("cosmos_daily_v1");
+    if (raw) {{
+      const parsed = JSON.parse(raw);
+      if (parsed && Number(parsed.streak) >= 1 && validDate(parsed.last_daily)) {{
+        saved = {{ streak: Math.min(3650, Math.floor(Number(parsed.streak))), last_daily: parsed.last_daily }};
+      }}
+    }}
+
+    const writeCookie = (s, dtStr) => {{
+      const sec = window.location.protocol === "https:" ? "; Secure" : "";
+      const c = "cosmos_streak=" + s + "|" + dtStr + "; max-age=31536000; path=/; SameSite=Lax" + sec;
+      document.cookie = c;
+      try {{ window.parent.document.cookie = c; }} catch (e) {{}}
+    }};
+
+    const pyValid = py.streak >= 1 && validDate(py.last_date);
+    const pyNewer = pyValid && (!saved || py.streak > saved.streak || (py.streak === saved.streak && py.last_date === bToday));
+
+    if (pyNewer) {{
+      window.localStorage.setItem("cosmos_daily_v1", JSON.stringify({{ streak: py.streak, last_daily: py.last_date }}));
+      writeCookie(py.streak, py.last_date);
+      window.sessionStorage.removeItem("cosmos_streak_restored");
+    }} else if (saved && (!pyValid || saved.streak > py.streak || (saved.streak === py.streak && saved.last_daily === bToday && py.last_date !== bToday))) {{
+      writeCookie(saved.streak, saved.last_daily);
+      if (!window.sessionStorage.getItem("cosmos_streak_restored")) {{
+        window.sessionStorage.setItem("cosmos_streak_restored", "1");
+        const u = new URL(window.parent.location.href);
+        if (u.searchParams.get("streak") !== String(saved.streak) || u.searchParams.get("last_daily") !== saved.last_daily) {{
+          u.searchParams.set("streak", String(saved.streak));
+          u.searchParams.set("last_daily", saved.last_daily);
+          u.searchParams.set("tz_date", bToday);
+          window.parent.location.replace(u.toString());
+        }}
+      }}
+    }}
+  }} catch (e) {{}}
+}})();
+</script>""",
+        height=0,
+    )
+
+
 def get_daily_question(level):
     """Return today's multiple-choice space question tailored to `level` (cached per date+level)."""
-    today = dt.date.today()
+    today = user_today()
     cache_key = f"{today.isoformat()}:{level}"
     cached = st.session_state.daily["questions"].get(cache_key)
     if cached:
@@ -1729,7 +1865,7 @@ def get_daily_question(level):
 def render_daily_challenge(level, show_closed_banner=True):
     """Render the clickable Daily Login Question banner or active level-matched question card."""
     d = st.session_state.daily
-    today_iso = dt.date.today().isoformat()
+    today_iso = user_today().isoformat()
     claimed = daily_claimed_today()
     sub_key = f"{today_iso}:{level}"
 
@@ -2258,6 +2394,11 @@ def chat_to_json(chat):
             {k: m[k] for k in ("role", "content", "level", "quiz") if k in m} for m in chat["messages"]
         ],
     }
+    if "daily" in st.session_state and st.session_state.daily.get("streak", 0) > 0:
+        payload["daily_streak"] = {
+            "streak": st.session_state.daily["streak"],
+            "last_date": st.session_state.daily["last_date"],
+        }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -2320,10 +2461,20 @@ def load_uploaded_chat():
     try:
         if f.size > MAX_UPLOAD_BYTES:
             raise ValueError("That file is too big to be a saved chat.")
-        chat = parse_chat_file(f.getvalue())
+        raw_bytes = f.getvalue()
+        chat = parse_chat_file(raw_bytes)
     except ValueError as e:
         st.session_state.upload_error = str(e)
         return
+    try:
+        ds = json.loads(raw_bytes.decode("utf-8")).get("daily_streak")
+        if isinstance(ds, dict) and "daily" in st.session_state:
+            cand_s, cand_d = _parse_streak_pair(ds.get("streak"), ds.get("last_date"), user_today())
+            if cand_s > st.session_state.daily["streak"]:
+                st.session_state.daily["streak"] = cand_s
+                st.session_state.daily["last_date"] = cand_d
+    except Exception:
+        pass
     st.session_state.chats[chat["id"]] = chat
     st.session_state.current = chat["id"]
     trim_chats()
@@ -2441,6 +2592,8 @@ with st.sidebar:
             st.session_state.mission = new_mission()
             st.rerun()
 
+    sync_daily_storage()
+
 if mode == "🛰️ Mission Control":
     render_mission(level)
     st.stop()
@@ -2454,7 +2607,7 @@ st.markdown(
     '<span class="tele-pill"><span class="tele-dot"></span>NASA ARCHIVE · ONLINE</span>'
     f'<span class="tele-pill">🎚️ LEVEL · {html.escape(level.upper())}</span>'
     f'<span class="tele-pill">{html.escape(streak_tag)}</span>'
-    '<span class="tele-pill">OBSERVATORY v3.2</span>'
+    '<span class="tele-pill">OBSERVATORY v3.3</span>'
     "</div>"
     '<div class="hero-title">🚀 <span class="grad">Ask the Cosmos</span></div>'
     '<p class="hero-sub">Real NASA archives &amp; live space telemetry, rewritten on the fly for your exact reading level.</p>'
