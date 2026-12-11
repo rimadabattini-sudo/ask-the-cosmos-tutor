@@ -266,6 +266,17 @@ BLUE_PLANET = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'>
 <path d='M25 120 Q70 105 105 125 T175 115' stroke='#e8f6ff' stroke-opacity='.25' stroke-width='5' fill='none'/>
 </svg>"""
 
+HOLO_ORB_HTML = (
+    '<div class="holo-wrap" aria-hidden="true">'
+    '<div class="holo-scene">'
+    '<div class="holo-core"></div>'
+    '<div class="holo-ring r1"></div>'
+    '<div class="holo-ring r2"></div>'
+    '<div class="holo-ring r3"></div>'
+    "</div>"
+    "</div>"
+)
+
 CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap');
@@ -312,12 +323,16 @@ CSS = """
   background: url("__RINGED__") no-repeat center / contain;
   opacity: .9; z-index: -1; pointer-events: none;
   animation: floaty 14s ease-in-out infinite alternate;
+  translate: calc(var(--mx, 0) * -24px) calc(var(--my, 0) * -18px);
+  transition: translate .22s ease-out;
 }
 .stApp::after {
   content: ""; position: fixed; right: 90px; top: 120px; width: 170px; height: 170px;
   background: url("__BLUE__") no-repeat center / contain;
   opacity: .85; z-index: -1; pointer-events: none;
   animation: floaty 18s ease-in-out infinite alternate-reverse;
+  translate: calc(var(--mx, 0) * 15px) calc(var(--my, 0) * 11px);
+  transition: translate .22s ease-out;
 }
 @keyframes floaty {
   from { transform: translateY(0) rotate(0deg); }
@@ -337,7 +352,7 @@ CSS = """
 }
 @media (prefers-reduced-motion: reduce) {
   .stApp::before, .stApp::after, .tele-dot, .fill-crit,
-  .cosmos-sky::before, .shooting-star { animation: none !important; }
+  .cosmos-sky::before, .shooting-star, .holo-ring { animation: none !important; translate: none !important; }
   .shooting-star { display: none !important; }
 }
 
@@ -353,7 +368,7 @@ CSS = """
   background: linear-gradient(180deg, #9b7bff, #4de1ff);
 }
 
-/* Ambient twinkling stars & occasional shooting stars */
+/* Ambient twinkling stars, 3D perspective horizon grid & shooting stars */
 .cosmos-sky { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
 .cosmos-sky::before {
   content: ""; position: absolute; inset: 0;
@@ -366,6 +381,19 @@ CSS = """
     radial-gradient(1.8px 1.8px at 19% 82%, #ffe6b8, rgba(0,0,0,0)),
     radial-gradient(2px 2px at 63% 78%, #bfe6ff, rgba(0,0,0,0));
   animation: starTwinkle 4.8s ease-in-out infinite alternate;
+  translate: calc(var(--mx, 0) * 5px) calc(var(--my, 0) * 4px);
+  transition: translate .3s ease-out;
+}
+.cosmos-sky::after {
+  content: ""; position: absolute; left: -20%; right: -20%; bottom: -8%; height: 42vh;
+  background-image:
+    linear-gradient(rgba(77,225,255,.16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(124,92,255,.16) 1px, transparent 1px);
+  background-size: 46px 46px;
+  transform: perspective(420px) rotateX(68deg);
+  transform-origin: center bottom;
+  -webkit-mask-image: radial-gradient(ellipse 65% 75% at 50% 100%, rgba(0,0,0,.65), transparent 76%);
+  mask-image: radial-gradient(ellipse 65% 75% at 50% 100%, rgba(0,0,0,.65), transparent 76%);
 }
 @keyframes starTwinkle {
   0%   { opacity: .22; }
@@ -427,6 +455,59 @@ h1, h2, h3, h4, button p, .hero-title { font-family: 'Space Grotesk', 'Segoe UI'
   -webkit-background-clip: text; background-clip: text; color: transparent;
   -webkit-text-fill-color: transparent; }
 .hero-sub { color: #b5bff0 !important; margin: .35rem 0 0 0; font-size: 1.02rem; }
+.hero-layout { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.hero-copy { flex: 1; min-width: 0; }
+.holo-wrap { flex: 0 0 auto; width: 82px; height: 82px; perspective: 520px; display: flex; align-items: center; justify-content: center; }
+.holo-scene { position: relative; width: 72px; height: 72px; transform-style: preserve-3d; transform: rotateX(16deg) rotateZ(-10deg); }
+.holo-core {
+  position: absolute; inset: 21px; border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, #ffffff, #7ff0ff 32%, #7c5cff 68%, #1b1452);
+  box-shadow: 0 0 18px rgba(77,225,255,.85), 0 0 34px rgba(124,92,255,.55);
+}
+.holo-ring {
+  position: absolute; inset: 2px; border-radius: 50%;
+  border: 1.5px solid rgba(77,225,255,.65);
+  box-shadow: 0 0 10px rgba(77,225,255,.25);
+  transform-style: preserve-3d;
+}
+.holo-ring::after {
+  content: ""; position: absolute; top: -3px; left: 50%; width: 6px; height: 6px;
+  margin-left: -3px; border-radius: 50%; background: #ffe6a8;
+  box-shadow: 0 0 8px #ffe6a8, 0 0 14px #ff5fc8;
+}
+.holo-ring.r1 { animation: orbit1 7.5s linear infinite; border-color: rgba(77,225,255,.72); }
+.holo-ring.r2 { animation: orbit2 10s linear infinite; border-color: rgba(255,154,213,.68); }
+.holo-ring.r3 { animation: orbit3 12.5s linear infinite; border-color: rgba(168,144,255,.65); }
+@keyframes orbit1 {
+  from { transform: rotateX(68deg) rotateY(12deg) rotateZ(0deg); }
+  to   { transform: rotateX(68deg) rotateY(12deg) rotateZ(360deg); }
+}
+@keyframes orbit2 {
+  from { transform: rotateX(58deg) rotateY(-52deg) rotateZ(0deg); }
+  to   { transform: rotateX(58deg) rotateY(-52deg) rotateZ(360deg); }
+}
+@keyframes orbit3 {
+  from { transform: rotateX(-62deg) rotateY(46deg) rotateZ(0deg); }
+  to   { transform: rotateX(-62deg) rotateY(46deg) rotateZ(360deg); }
+}
+@media (max-width: 560px) { .holo-wrap { width: 60px; height: 60px; } .holo-scene { transform: scale(.78) rotateX(16deg); } }
+
+/* Interactive 3D tilt cards + moving specular hologram glare */
+.hero-card, .onboard-step, .gauge-card, .dossier-card, .daily-card {
+  position: relative; overflow: hidden;
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translate3d(0, var(--lift, 0px), 0);
+  transition: transform .18s cubic-bezier(.2,.8,.2,1), box-shadow .22s ease, border-color .22s ease;
+  box-shadow: 0 12px 28px rgba(3,5,20,.65), 0 3px 0 rgba(124,92,255,.22), inset 0 1px 0 rgba(255,255,255,.12);
+}
+.onboard-step:hover, .gauge-card:hover, .dossier-card:hover, .daily-card:hover {
+  --lift: -3px; border-color: rgba(77,225,255,.52);
+  box-shadow: 0 16px 34px rgba(4,8,30,.78), 0 4px 0 rgba(77,225,255,.28), inset 0 1px 0 rgba(255,255,255,.18);
+}
+.hero-card::before, .onboard-step::before, .gauge-card::before, .dossier-card::before, .daily-card::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  opacity: var(--glare-op, 0); transition: opacity .25s ease;
+  background: radial-gradient(260px circle at var(--gx, 50%) var(--gy, 50%), rgba(255,255,255,.15), rgba(77,225,255,.06) 42%, transparent 72%);
+}
 
 /* Onboarding 3-card grid & Quick-launch deck */
 .onboard-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: .75rem 0 1rem 0; }
@@ -453,7 +534,7 @@ h1, h2, h3, h4, button p, .hero-title { font-family: 'Space Grotesk', 'Segoe UI'
   background-size: 263px 131px, 263px 131px, 263px 131px, 100% 100%, 100% 100% !important;
   border: 1px solid rgba(77,225,255,.42);
   border-radius: 18px; padding: 16px 18px;
-  box-shadow: 0 0 22px rgba(77,225,255,.16), inset 0 0 36px rgba(124,92,255,.14);
+  box-shadow: 0 12px 28px rgba(3,5,20,.68), 0 3px 0 rgba(77,225,255,.2), 0 0 22px rgba(77,225,255,.14), inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 36px rgba(124,92,255,.14);
   animation: popIn .45s ease-out;
   /* No backdrop-filter here: it would make this element a "containing block" for
      fixed-position children, which breaks Streamlit's image fullscreen overlay
@@ -538,8 +619,8 @@ h1, h2, h3, h4, button p, .hero-title { font-family: 'Space Grotesk', 'Segoe UI'
 .gauge-val { font-size: 1.45rem; font-weight: 600; color: #fff; margin: 4px 0 8px 0; }
 .delta-pos { font-family: 'JetBrains Mono', monospace; font-size: .74rem; color: #5ef5a3; }
 .delta-neg { font-family: 'JetBrains Mono', monospace; font-size: .74rem; color: #ff7b93; }
-.gauge-bar { height: 7px; border-radius: 999px; background: rgba(255,255,255,.09); overflow: hidden; }
-.gauge-fill { height: 100%; border-radius: 999px; transition: width .35s ease; }
+.gauge-bar { height: 9px; border-radius: 999px; background: rgba(255,255,255,.09); overflow: hidden; box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
+.gauge-fill { height: 100%; border-radius: 999px; transition: width .35s ease; box-shadow: inset 0 1px 2px rgba(255,255,255,.5), 0 0 10px rgba(77,225,255,.35); }
 .fill-good { background: linear-gradient(90deg, #38ef7d, #4de1ff); }
 .fill-warn { background: linear-gradient(90deg, #ffb347, #ffd97d); }
 .fill-crit { background: linear-gradient(90deg, #ff4d6d, #ff758f); animation: critPulse 1.8s ease-in-out infinite; }
@@ -617,26 +698,39 @@ h1, h2, h3, h4, button p, .hero-title { font-family: 'Space Grotesk', 'Segoe UI'
 
 a:hover { text-shadow: 0 0 8px rgba(77,225,255,.85); }
 
-/* Main-area & Primary buttons (prevents light-mode washout and elevates CTAs) */
+/* Main-area & Primary buttons (tactile 3D flight-deck key depth) */
 [data-testid="stMain"] .stButton button {
-  border-radius: 14px; color: #eef2ff !important; padding: .55rem 1rem;
-  border: 1px solid rgba(130,150,255,.38);
-  background: linear-gradient(135deg, rgba(22,28,78,.85), rgba(12,16,48,.92));
-  transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
+  border-radius: 14px; color: #eef2ff !important; padding: .58rem 1.05rem;
+  border: 1px solid rgba(130,150,255,.42);
+  background: linear-gradient(180deg, rgba(28,36,96,.92), rgba(13,17,52,.96));
+  box-shadow: 0 5px 0 rgba(7,10,34,.96), 0 10px 20px rgba(3,5,20,.65), inset 0 1px 0 rgba(255,255,255,.18);
+  transform: perspective(700px) translate3d(0, 0, 0);
+  transition: transform .14s cubic-bezier(.2,.8,.2,1), box-shadow .14s ease, border-color .15s ease;
 }
 [data-testid="stMain"] .stButton button:hover {
-  transform: translateY(-1px); border-color: #4de1ff;
-  box-shadow: 0 4px 18px rgba(77,225,255,.28);
+  transform: perspective(700px) translate3d(0, -3px, 6px) rotateX(3deg);
+  border-color: #4de1ff;
+  box-shadow: 0 8px 0 rgba(9,14,46,.96), 0 15px 28px rgba(77,225,255,.3), inset 0 1px 0 rgba(255,255,255,.28);
+}
+[data-testid="stMain"] .stButton button:active {
+  transform: perspective(700px) translate3d(0, 3px, 0) !important;
+  box-shadow: 0 2px 0 rgba(7,10,34,.96), 0 4px 10px rgba(3,5,20,.6), inset 0 1px 0 rgba(255,255,255,.12) !important;
 }
 .stApp button[kind="primary"],
 .stApp [data-testid="stBaseButton-primary"] {
   background: linear-gradient(135deg, #7c5cff, #e056fd 55%, #4de1ff) !important;
   color: #ffffff !important; border: none !important; font-weight: 600 !important;
-  box-shadow: 0 0 20px rgba(224,86,253,.42) !important;
+  box-shadow: 0 5px 0 #3a1f8a, 0 10px 24px rgba(224,86,253,.45), inset 0 1px 0 rgba(255,255,255,.35) !important;
 }
 .stApp button[kind="primary"]:hover,
 .stApp [data-testid="stBaseButton-primary"]:hover {
-  filter: brightness(1.08); box-shadow: 0 0 26px rgba(77,225,255,.55) !important;
+  filter: brightness(1.08);
+  box-shadow: 0 8px 0 #3a1f8a, 0 16px 30px rgba(77,225,255,.55), inset 0 1px 0 rgba(255,255,255,.45) !important;
+}
+.stApp button[kind="primary"]:active,
+.stApp [data-testid="stBaseButton-primary"]:active {
+  transform: translate3d(0, 3px, 0) !important;
+  box-shadow: 0 2px 0 #3a1f8a, 0 5px 12px rgba(224,86,253,.4) !important;
 }
 
 /* Quiz radio options stay readable & dark-themed */
@@ -1797,6 +1891,57 @@ def sync_daily_storage():
         }}
       }}
     }}
+    const pWin = window.parent;
+    const pDoc = pWin && pWin.document;
+    if (pDoc && !pDoc.__cosmos3dBound && !(pWin.matchMedia && pWin.matchMedia("(prefers-reduced-motion: reduce)").matches)) {{
+      pDoc.__cosmos3dBound = true;
+      const root = pDoc.documentElement;
+      const SEL = ".hero-card, .onboard-step, .gauge-card, .dossier-card, .daily-card";
+      let activeCard = null;
+      let raf = 0;
+      pDoc.addEventListener("pointermove", (ev) => {{
+        if (raf) return;
+        raf = pWin.requestAnimationFrame(() => {{
+          raf = 0;
+          const nx = (ev.clientX / Math.max(1, pWin.innerWidth)) * 2 - 1;
+          const ny = (ev.clientY / Math.max(1, pWin.innerHeight)) * 2 - 1;
+          root.style.setProperty("--mx", nx.toFixed(3));
+          root.style.setProperty("--my", ny.toFixed(3));
+          const card = ev.target && ev.target.closest ? ev.target.closest(SEL) : null;
+          if (activeCard && activeCard !== card) {{
+            activeCard.style.setProperty("--rx", "0deg");
+            activeCard.style.setProperty("--ry", "0deg");
+            activeCard.style.setProperty("--glare-op", "0");
+          }}
+          activeCard = card;
+          if (card) {{
+            const r = card.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) {{
+              const px = (ev.clientX - r.left) / r.width;
+              const py = (ev.clientY - r.top) / r.height;
+              const maxDeg = r.width > 520 ? 2.6 : 6.5;
+              const rx = ((0.5 - py) * maxDeg * 2).toFixed(2);
+              const ry = ((px - 0.5) * maxDeg * 2).toFixed(2);
+              card.style.setProperty("--rx", rx + "deg");
+              card.style.setProperty("--ry", ry + "deg");
+              card.style.setProperty("--gx", (px * 100).toFixed(1) + "%");
+              card.style.setProperty("--gy", (py * 100).toFixed(1) + "%");
+              card.style.setProperty("--glare-op", "1");
+            }}
+          }}
+        }});
+      }}, {{ passive: true }});
+      pDoc.addEventListener("pointerleave", () => {{
+        root.style.setProperty("--mx", "0");
+        root.style.setProperty("--my", "0");
+        if (activeCard) {{
+          activeCard.style.setProperty("--rx", "0deg");
+          activeCard.style.setProperty("--ry", "0deg");
+          activeCard.style.setProperty("--glare-op", "0");
+          activeCard = null;
+        }}
+      }});
+    }}
   }} catch (e) {{}}
 }})();
 </script>""",
@@ -2234,6 +2379,7 @@ def render_mission(level):
     streak_tag = f"🔥 STREAK · {s_days} DAY{'S' if s_days != 1 else ''}{' ✓' if claimed_now else ''}"
     st.markdown(
         '<div class="hero-card">'
+        '<div class="hero-layout"><div class="hero-copy">'
         '<div class="telemetry-bar">'
         '<span class="tele-pill"><span class="tele-dot"></span>HOUSTON LINK · ACTIVE</span>'
         '<span class="tele-pill">MISSION · ARES-VII CREWED MARS</span>'
@@ -2242,6 +2388,7 @@ def render_mission(level):
         "</div>"
         '<div class="hero-title">🛰️ <span class="grad">Mission Control</span></div>'
         '<p class="hero-sub">Command a crewed expedition to Mars. Every directive alters your ship and crew.</p>'
+        "</div>" + HOLO_ORB_HTML + "</div>"
         "</div>",
         unsafe_allow_html=True,
     )
@@ -2603,14 +2750,16 @@ claimed_now = daily_claimed_today()
 streak_tag = f"🔥 STREAK · {s_days} DAY{'S' if s_days != 1 else ''}{' ✓' if claimed_now else ''}"
 st.markdown(
     '<div class="hero-card">'
+    '<div class="hero-layout"><div class="hero-copy">'
     '<div class="telemetry-bar">'
     '<span class="tele-pill"><span class="tele-dot"></span>NASA ARCHIVE · ONLINE</span>'
     f'<span class="tele-pill">🎚️ LEVEL · {html.escape(level.upper())}</span>'
     f'<span class="tele-pill">{html.escape(streak_tag)}</span>'
-    '<span class="tele-pill">OBSERVATORY v3.3</span>'
+    '<span class="tele-pill">OBSERVATORY v3.4</span>'
     "</div>"
     '<div class="hero-title">🚀 <span class="grad">Ask the Cosmos</span></div>'
     '<p class="hero-sub">Real NASA archives &amp; live space telemetry, rewritten on the fly for your exact reading level.</p>'
+    "</div>" + HOLO_ORB_HTML + "</div>"
     "</div>",
     unsafe_allow_html=True,
 )
